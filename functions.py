@@ -1,6 +1,7 @@
 from pathlib import Path
 import pandas as pd
 
+# Dictionary used to rename and standardise columns
 column_mapping = {
     "datetime": [
         "Date/Time",
@@ -17,10 +18,10 @@ column_mapping = {
         "PM10",
         "PM10 particles (Âµg/m^3)",
         "PM10 particles (µg/m^3)"
-
     ]
 }
 
+# Dictionary used to assign the measurement type based on keywords in the filename
 measure_map = {
     "air_quality": ["air", "dust"],
     "noise": "noise", 
@@ -28,19 +29,16 @@ measure_map = {
 }
 
 def read_table_from_sheet(excel_file, sheet_name):
-    """Read sheet and find where the actual table starts."""
+    """
+    Read sheet and find where the actual table starts.
+    """
     raw = pd.read_excel(excel_file, sheet_name=sheet_name, header=None)
 
-    header_row = 0
+    header_row = 0 # Assign this as default
     
     for idx, row in raw.iterrows():
-        # print(values_lower)
-        # if ("date" in values_lower) or ("time" in values_lower):
-        #     header_row = idx
-        #     print(header_row)
-        #     break
-
-        if any(("date" in str(value).lower()) or ("time" in str(value).lower()) for value in row.values):
+        # Look for date or time keywords
+        if any(("date" in str(value).lower()) or ("time" in str(value).lower()) for value in row.values): 
             header_row = idx
             break
             
@@ -58,22 +56,26 @@ def standardise_columns(df):
 
     for standard_name, alternatives in column_mapping.items():
         for col in df.columns:
-            col_clean = str(col).strip().lower()
+            col_clean = str(col).strip().lower() # Cleans column name by converting to string, removing whitespace and converting to lowercase
 
+            # Standardises the column if keywords match, by adding old/new names to a rename dictionary
             if any(alt.lower() in col_clean for alt in alternatives):
                 rename_dict[col] = standard_name
 
+    # Rename columns using dictionary
     return df.rename(columns=rename_dict)
 
-# Function to find the first matching keyword
 def get_measure_type(filename):
+    """
+    Find the first matching keyword to suggest the type of measure i.e. air quality, noise or vibration
+    """
     filename = str(filename).lower()
 
     for measure_type, keywords in measure_map.items():
         if any(keyword in filename for keyword in keywords):
             return measure_type
 
-    return None  # or "unknown"
+    return None # If no keywords match
 
 
 def extract_excel_to_csv(
@@ -105,8 +107,13 @@ def extract_excel_to_csv(
     # Create the new column
     df["measure_type"] = get_measure_type(input_file)
 
+    # If any columns are completely empty, delete them
+    df = df.dropna(axis=1, how="all")
+
+    # Create the output folder and any missing folders above it in case it does not exist
     output_folder.mkdir(parents=True, exist_ok=True)
 
+    # Name the new file according to input file name and current sheet name
     output_file = output_folder / f"{input_file.stem}_{sheet_name}.csv"
 
     df.to_csv(output_file,index=False)
