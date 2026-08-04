@@ -33,7 +33,7 @@ def read_table_from_sheet(excel_file, sheet_name):
     Read sheet and find where the actual table starts.
     """
     raw = pd.read_excel(excel_file, sheet_name=sheet_name, header=None)
-
+    
     header_row = 0 # Assign this as default
     
     for idx, row in raw.iterrows():
@@ -47,6 +47,8 @@ def read_table_from_sheet(excel_file, sheet_name):
     df["monitor_ref"] = sheet_name
 
     return df
+
+
 
 def standardise_columns(df):
     """
@@ -108,7 +110,13 @@ def extract_excel_to_csv(
     df["measure_type"] = get_measure_type(input_file)
 
     # If any columns are completely empty, delete them
-    df = df.dropna(axis=1, how="all")
+    # df = df.dropna(axis=1, how="all")
+
+    n_duplicates = df.duplicated().sum()
+
+    if n_duplicates > 0:
+        print(f"Found {n_duplicates} duplicate row(s). Removing duplicates...")
+        df = df.drop_duplicates()
 
     # Create the output folder and any missing folders above it in case it does not exist
     output_folder.mkdir(parents=True, exist_ok=True)
