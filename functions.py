@@ -24,29 +24,65 @@ column_mapping = {
 # Dictionary used to assign the measurement type based on keywords in the filename
 measure_map = {
     "air_quality": ["air", "dust"],
-    "noise": "noise", 
-    "vibration": "vibration"
+    "noise": ["noise"], 
+    "vibration": ["vibration"]
 }
+
+
+# def read_table_from_sheet(excel_file, sheet_name):
+#     """
+#     Read sheet and find where the actual table starts.
+#     """
+#     raw = pd.read_excel(excel_file, sheet_name=sheet_name, header=None)
+    
+#     header_row = 0
+
+
+#     # Early exit loop (only check up to 50 rows for efficiency)
+#     for idx, row in raw.iterrows():
+#         if idx > 50:  # Assume header is in first 50 rows
+#             break
+#         if any(("date" in str(value).lower()) or ("time" in str(value).lower()) for value in row.values): 
+#             header_row = idx
+#             break
+
+    
+    
+#     # Use the raw dataframe instead of re-reading
+#     df = raw.iloc[header_row+1:].copy()
+#     df.columns = raw.iloc[header_row]
+#     df["monitor_ref"] = sheet_name
+    
+#     return df
+
+
+
+
 
 def read_table_from_sheet(excel_file, sheet_name):
     """
     Read sheet and find where the actual table starts.
+    Assumes the header row is the first row with most/all cells populated.
     """
-    raw = pd.read_excel(excel_file, sheet_name=sheet_name, header=None)
-    
-    header_row = 0 # Assign this as default
-    
-    for idx, row in raw.iterrows():
-        # Look for date or time keywords
-        if any(("date" in str(value).lower()) or ("time" in str(value).lower()) for value in row.values): 
-            header_row = idx
-            break
-            
-    df = raw.iloc[header_row+1:].copy()
+    raw = pd.read_excel(
+        excel_file,
+        sheet_name=sheet_name,
+        header=None
+    )
+
+    fill_rates = raw.notna().mean(axis=1)
+
+    matches = fill_rates[fill_rates >= 0.5]
+
+    header_row = matches.index[0] if len(matches) else 0
+
+    df = raw.iloc[header_row + 1:].copy()
     df.columns = raw.iloc[header_row]
+
     df["monitor_ref"] = sheet_name
 
     return df
+
 
 
 
@@ -56,34 +92,64 @@ def standardise_columns(df):
     """
     rename_dict = {}
 
-    for standard_name, alternatives in column_mapping.items():
-        for col in df.columns:
-            col_clean = str(col).strip().lower() # Cleans column name by converting to string, removing whitespace and converting to lowercase
 
-            # Standardises the column if keywords match, by adding old/new names to a rename dictionary
-            if any(alt.lower() in col_clean for alt in alternatives):
-                rename_dict[col] = standard_name
+    
+    for standard_name, alternatives in column_mapping.items():
+            # Pre-compile lowercase alternatives once
+            alt_lower = [alt.lower() for alt in alternatives]
+            
+            for col in df.columns:
+                col_clean = str(col).strip().lower()
+                
+                if any(alt in col_clean for alt in alt_lower):
+                    rename_dict[col] = standard_name
+    
+    
 
     # Rename columns using dictionary
-    return df.rename(columns=rename_dict)
+    df = df.rename(columns=rename_dict)
 
-def get_measure_type(filename):
+    return df
+
+
+
+
+# Added a simple in-memory cache keyed by the ExcelFile object's identity,
+# so metadata is only read once per workbook instead of once per sheet.
+_metadata_cache = {}
+
+def get_measure_type(excel_file, sheet_name):
     """
-    Find the first matching keyword to suggest the type of measure i.e. air quality, noise or vibration
+    Find the first matching keyword in the metadata sheet (sheet 0) 
+    to determine the type of measure (air quality, noise, or vibration).
     """
-    filename = str(filename).lower()
+    key = id(excel_file) 
+
+    if key not in _metadata_cache:
+        try:
+            metadata = pd.read_excel(excel_file, sheet_name=0, header=None, nrows=10)
+            metadata_text = " ".join(metadata.astype(str).values.flatten()).lower()
+        except Exception as e:
+            print(f"Warning: Could not read metadata from {excel_file}: {e}")
+            metadata_text = ""
+        _metadata_cache[key] = metadata_text 
+
+    metadata_text = _metadata_cache[key] 
 
     for measure_type, keywords in measure_map.items():
-        if any(keyword in filename for keyword in keywords):
+        if any(keyword in metadata_text for keyword in keywords):
             return measure_type
 
-    return None # If no keywords match
+    return None
+
+
 
 
 def extract_excel_to_csv(
     input_file,
     output_folder,
-    sheet_name
+    sheet_name,
+    xls=None  # Optional pre-opened ExcelFile, avoids re-reading the file from disk
 ):
     """
     Reads an Excel file and saves it as CSV.
@@ -92,38 +158,87 @@ def extract_excel_to_csv(
     input_file = Path(input_file)
     output_folder = Path(output_folder)
 
-    # df = pd.read_excel(input_file, sheet_name=sheet_name)
+    excel_source = xls if xls is not None else input_file  
 
-    df = read_table_from_sheet(input_file, sheet_name)
+    df = read_table_from_sheet(excel_source, sheet_name)
 
-    # Clean any column whitespace
     df.columns = (
         df.columns
         .astype(str)
         .str.strip()
     )
 
-    # Standardise names
+    # Remove duplicate columns (keep first occurrence)
+    df = df.loc[:, ~df.columns.duplicated(keep='first')]
+
     df = standardise_columns(df)
 
-    # Create the new column
-    df["measure_type"] = get_measure_type(input_file)
+    df["measure_type"] = get_measure_type(excel_source, sheet_name)  
 
-    # If any columns are completely empty, delete them
-    # df = df.dropna(axis=1, how="all")
+    before = len(df)
+    df = df.drop_duplicates()
+    removed = before - len(df)
+    
+    if removed:
+        print(f"Removed {removed} duplicates from {sheet_name}")
 
-    n_duplicates = df.duplicated().sum()
-
-    if n_duplicates > 0:
-        print(f"Found {n_duplicates} duplicate row(s). Removing duplicates...")
-        df = df.drop_duplicates()
-
-    # Create the output folder and any missing folders above it in case it does not exist
     output_folder.mkdir(parents=True, exist_ok=True)
-
-    # Name the new file according to input file name and current sheet name
     output_file = output_folder / f"{input_file.stem}_{sheet_name}.csv"
-
-    df.to_csv(output_file,index=False)
+    df.to_csv(output_file, index=False)
 
     return output_file
+
+
+
+
+# def extract_excel_to_csv(
+#     input_file,
+#     output_folder,
+#     sheet_name
+# ):
+#     """
+#     Reads an Excel file and saves it as CSV.
+#     """
+
+#     input_file = Path(input_file)
+#     output_folder = Path(output_folder)
+
+#     # df = pd.read_excel(input_file, sheet_name=sheet_name)
+
+#     df = read_table_from_sheet(input_file, sheet_name)
+
+#     # Clean any column whitespace
+#     df.columns = (
+#         df.columns
+#         .astype(str)
+#         .str.strip()
+#     )
+
+#     # Remove duplicate columns (identical content) before standardising
+#     df = df.loc[:, ~df.T.duplicated(keep='first')]
+    
+    
+#     # Standardise names
+#     df = standardise_columns(df)
+
+#     # Create the new column
+#     df["measure_type"] = get_measure_type(input_file, sheet_name)
+
+#     # If any columns are completely empty, delete them
+#     # df = df.dropna(axis=1, how="all")
+
+#     n_duplicates = df.duplicated().sum()
+
+#     if n_duplicates > 0:
+#         print(f"Found {n_duplicates} duplicate row(s). Removing duplicates...")
+#         df = df.drop_duplicates()
+
+#     # Create the output folder and any missing folders above it in case it does not exist
+#     output_folder.mkdir(parents=True, exist_ok=True)
+
+#     # Name the new file according to input file name and current sheet name
+#     output_file = output_folder / f"{input_file.stem}_{sheet_name}.csv"
+
+#     df.to_csv(output_file,index=False)
+
+#     return output_file
