@@ -29,31 +29,7 @@ measure_map = {
 }
 
 
-# def read_table_from_sheet(excel_file, sheet_name):
-#     """
-#     Read sheet and find where the actual table starts.
-#     """
-#     raw = pd.read_excel(excel_file, sheet_name=sheet_name, header=None)
-    
-#     header_row = 0
 
-
-#     # Early exit loop (only check up to 50 rows for efficiency)
-#     for idx, row in raw.iterrows():
-#         if idx > 50:  # Assume header is in first 50 rows
-#             break
-#         if any(("date" in str(value).lower()) or ("time" in str(value).lower()) for value in row.values): 
-#             header_row = idx
-#             break
-
-    
-    
-#     # Use the raw dataframe instead of re-reading
-#     df = raw.iloc[header_row+1:].copy()
-#     df.columns = raw.iloc[header_row]
-#     df["monitor_ref"] = sheet_name
-    
-#     return df
 
 
 
@@ -168,10 +144,11 @@ def extract_excel_to_csv(
         .str.strip()
     )
 
-    # Remove duplicate columns (keep first occurrence)
-    df = df.loc[:, ~df.columns.duplicated(keep='first')]
 
     df = standardise_columns(df)
+
+    # Remove duplicate columns (keep first occurrence)
+    df = df.loc[:, ~df.columns.duplicated(keep='first')]
 
     df["measure_type"] = get_measure_type(excel_source, sheet_name)  
 
@@ -189,56 +166,154 @@ def extract_excel_to_csv(
     return output_file
 
 
+from pathlib import Path
+import pandas as pd
 
 
-# def extract_excel_to_csv(
-#     input_file,
-#     output_folder,
-#     sheet_name
-# ):
-#     """
-#     Reads an Excel file and saves it as CSV.
-#     """
+def combine_monthly_files(
+    input_folder,
+    output_folder,                    # EDITED: replaced output_file
+    timestamp_column="datetime"
+):
 
-#     input_file = Path(input_file)
-#     output_folder = Path(output_folder)
+    input_folder = Path(input_folder)
+    output_folder = Path(output_folder)   # EDITED
 
-#     # df = pd.read_excel(input_file, sheet_name=sheet_name)
+    output_folder.mkdir(              # EDITED: ensure output folder exists
+        parents=True,
+        exist_ok=True
+    )
 
-#     df = read_table_from_sheet(input_file, sheet_name)
+    csv_files = list(input_folder.glob("*.csv"))
 
-#     # Clean any column whitespace
-#     df.columns = (
-#         df.columns
-#         .astype(str)
-#         .str.strip()
-#     )
+    if not csv_files:
+        raise FileNotFoundError(
+            "No CSV files found"
+        )
 
-#     # Remove duplicate columns (identical content) before standardising
-#     df = df.loc[:, ~df.T.duplicated(keep='first')]
-    
-    
-#     # Standardise names
-#     df = standardise_columns(df)
+    dataframes = []
 
-#     # Create the new column
-#     df["measure_type"] = get_measure_type(input_file, sheet_name)
 
-#     # If any columns are completely empty, delete them
-#     # df = df.dropna(axis=1, how="all")
+    for file in csv_files:
+        df = pd.read_csv(file)
 
-#     n_duplicates = df.duplicated().sum()
+        # Check monitor reference exists
+        if "monitor_ref" not in df.columns:
+            raise ValueError(
+                f"{file.name} missing monitor_ref"
+            )
 
-#     if n_duplicates > 0:
-#         print(f"Found {n_duplicates} duplicate row(s). Removing duplicates...")
-#         df = df.drop_duplicates()
 
-#     # Create the output folder and any missing folders above it in case it does not exist
-#     output_folder.mkdir(parents=True, exist_ok=True)
 
-#     # Name the new file according to input file name and current sheet name
-#     output_file = output_folder / f"{input_file.stem}_{sheet_name}.csv"
+        # Remove leading/trailing whitespace from monitor_ref
+        df["monitor_ref"] = (
+            df["monitor_ref"]
+            .astype(str)
+            .str.strip()
+        )
+        
+        
 
-#     df.to_csv(output_file,index=False)
+        # Track origin for auditing
+        df["source_file"] = file.name
 
-#     return output_file
+        dataframes.append(df)
+
+    combined = pd.concat(
+        dataframes,
+        ignore_index=True,
+        sort=False
+    )
+
+    # Standardise timestamp
+    combined[timestamp_column] = pd.to_datetime(
+        combined[timestamp_column],
+        errors="coerce"
+    )
+
+    # Remove invalid dates
+    combined = combined.dropna(
+        subset=[timestamp_column]
+    )
+
+    # Sort by monitor then time
+    combined = combined.sort_values(
+        [
+            "monitor_ref",
+            timestamp_column
+        ]
+    )
+
+    # Remove duplicate measurements
+    duplicate_keys = [
+        "monitor_ref",
+        timestamp_column,
+        "measure_type"
+    ]
+
+    existing_keys = [
+        x for x in duplicate_keys
+        if x in combined.columns
+    ]
+
+    combined = combined.drop_duplicates(
+        subset=existing_keys,
+        keep="first"
+    )
+
+    written_files = []                 # Track updated monitor files
+
+    # Replace single CSV output with one file per monitor
+    for monitor, new_df in combined.groupby("monitor_ref"):
+        output_file = output_folder / f"{monitor}.csv"
+
+        # Load existing monitor file if present
+        if output_file.exists():
+            existing_df = pd.read_csv(
+                output_file
+            )
+
+            monitor_df = pd.concat(
+                [
+                    existing_df,
+                    new_df
+                ],
+                ignore_index=True,
+                sort=False
+            )
+
+        else:
+            monitor_df = new_df
+
+        # Reapply timestamp cleaning after merging
+        monitor_df[timestamp_column] = pd.to_datetime(
+            monitor_df[timestamp_column],
+            errors="coerce"
+        )
+
+        monitor_df = monitor_df.dropna(
+            subset=[timestamp_column]
+        )
+
+        # Sort monitor data
+        monitor_df = monitor_df.sort_values(
+            timestamp_column
+        )
+
+        # Remove duplicates across old + new data
+        monitor_df = monitor_df.drop_duplicates(
+            subset=existing_keys,
+            keep="first"
+        )
+
+        # Rewrite the monitor file safely
+        monitor_df.to_csv(
+            output_file,
+            index=False
+        )
+
+        written_files.append(
+            output_file
+        )
+
+    return written_files               
