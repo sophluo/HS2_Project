@@ -1,14 +1,16 @@
 from pathlib import Path
 import pandas as pd
+import re 
 
 # Dictionary used to rename and standardise columns
 column_mapping = {
-    "datetime": [
-        "Date/Time",
-        "TimeStamp",
-        "Date",
-        "Time"
-    ],
+    # "datetime": [
+    #     "Date/Time",
+    #     "TimeStamp",
+    #     "Date",
+    #     "Time",
+    #     "Day"
+    # ],
     # "pm10_avg":[
         # "average PM10"
     # ],
@@ -30,15 +32,50 @@ measure_map = {
 
 
 
+# EDITED: Added regex patterns for common datetime formats
+DATETIME_PATTERNS = [
+    r'^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$',      # YYYY-MM-DD HH:MM:SS
+    r'^\d{2}/\d{2}/\d{4}\s\d{2}:\d{2}:\d{2}$',      # DD/MM/YYYY HH:MM:SS
+    r'^\d{4}/\d{2}/\d{2}\s\d{2}:\d{2}:\d{2}$',      # YYYY/MM/DD HH:MM:SS
+    r'^\d{1,2}\s[A-Za-z]{3,9}\s\d{4}\s\d{2}:\d{2}:\d{2}$',  # D Month YYYY HH:MM:SS
+]
 
-
-
+# Detect datetime format in column values
+def is_datetime_column(series, threshold=0.8):
+    """
+    Check if a pandas Series contains datetime-formatted values.
+    Returns True if > threshold of non-null values match common datetime patterns.
+    """
+    if series.empty:
+        return False
+    
+    # Get non-null values
+    non_null_series = series.dropna()
+    
+    if len(non_null_series) == 0:
+        return False
+    
+    # Count matches against all datetime patterns
+    matches = 0
+    for value in non_null_series:
+        value_str = str(value).strip()
+        if any(re.match(pattern, value_str) for pattern in DATETIME_PATTERNS):
+            matches += 1
+    
+    # Calculate match rate
+    match_rate = matches / len(non_null_series)
+    
+    return match_rate >= threshold
 
 
 def read_table_from_sheet(excel_file, sheet_name):
     """
-    Read sheet and find where the actual table starts.
-    Assumes the header row is the first row with most/all cells populated.
+    Find the header row by scoring each row:
+    - + points for containing common column‑header keywords (timestamp, pm10, avg, etc.)
+    - + bonus if the first cell looks like a time/date header
+    - - points for containing metadata markers (monitor ref, location, updated, etc.)
+    
+    This avoids false positives from stray annotations.
     """
     raw = pd.read_excel(
         excel_file,
@@ -46,19 +83,59 @@ def read_table_from_sheet(excel_file, sheet_name):
         header=None
     )
 
-    fill_rates = raw.notna().mean(axis=1)
+    # Keywords that indicate this row is a data table header
+    data_terms = [
+        "timestamp", "datetime", "date", "time",
+        "pm10", "pm2.5", "particles",
+        "noise", "vibration",
+        "average", "avg", "max", "min", "limit", "alarm",
+        "ug/m3", "µg/m³", "db", "frequency"
+    ]
 
-    matches = fill_rates[fill_rates >= 0.5]
+    # Metadata markers that often appear in annotation rows at the top
+    metadata_markers = [
+        "monitor ref", "location", "updated", "modified",
+        "created", "prepared by", "sheet", "version"
+    ]
 
-    header_row = matches.index[0] if len(matches) else 0
+    header_row = None
 
+    # Check the first 30 rows (metadata rarely exceeds that)
+    for i in range(min(30, len(raw))):
+        row = raw.iloc[i]
+        # Get all non‑empty cells as a single lowercase string
+        cells = [str(v).strip().lower() for v in row if pd.notna(v)]
+        cell_text = " ".join(cells)
+
+        # Count data terms
+        data_score = sum(1 for term in data_terms if term in cell_text)
+
+        # Penalise metadata markers
+        meta_penalty = sum(1 for marker in metadata_markers if marker in cell_text)
+
+        # Bonus if the first non‑empty cell clearly indicates a time/date column
+        first_cell = cells[0] if cells else ""
+        time_bonus = 3 if any(t in first_cell for t in ["timestamp", "datetime", "date/time"]) else 0
+
+        total_score = data_score - meta_penalty + time_bonus
+
+        # If the score is high enough, we are confident this is the header
+        if total_score >= 3:
+            header_row = i
+            break
+
+    # Fallback: if no row scored high enough, use the old fill‑rate method
+    if header_row is None:
+        fill_rates = raw.notna().mean(axis=1)
+        matches = fill_rates[fill_rates >= 0.5]
+        header_row = matches.index[0] if len(matches) else 0
+
+    # Build the dataframe from the row after the header
     df = raw.iloc[header_row + 1:].copy()
     df.columns = raw.iloc[header_row]
 
     df["monitor_ref"] = sheet_name
-
     return df
-
 
 
 
@@ -68,6 +145,11 @@ def standardise_columns(df):
     """
     rename_dict = {}
 
+    # First pass - detect and rename datetime columns by format pattern
+    for col in df.columns:
+        if is_datetime_column(df[col]):
+            rename_dict[col] = "datetime"
+            break  # Only rename the first detected datetime column
 
     
     for standard_name, alternatives in column_mapping.items():
@@ -75,6 +157,11 @@ def standardise_columns(df):
             alt_lower = [alt.lower() for alt in alternatives]
             
             for col in df.columns:
+
+                 # Skip if already renamed as datetime
+                if col in rename_dict:
+                    continue
+                
                 col_clean = str(col).strip().lower()
                 
                 if any(alt in col_clean for alt in alt_lower):
@@ -147,17 +234,24 @@ def extract_excel_to_csv(
 
     df = standardise_columns(df)
 
-    # Remove duplicate columns (keep first occurrence)
-    df = df.loc[:, ~df.columns.duplicated(keep='first')]
+    # # Remove duplicate columns by content
+    # df = df.T.drop_duplicates().T
+
+    # # # Remove duplicate columns (keep first occurrence)
+    # # df = df.loc[:, ~df.columns.duplicated(keep='first')]
+
+
 
     df["measure_type"] = get_measure_type(excel_source, sheet_name)  
 
+
     before = len(df)
+    duplicate_indexes = df[df.duplicated()].index
     df = df.drop_duplicates()
     removed = before - len(df)
     
     if removed:
-        print(f"Removed {removed} duplicates from {sheet_name}")
+        print(f"Removed {removed} duplicates from {sheet_name}. Indexes {duplicate_indexes.tolist()}")
 
     output_folder.mkdir(parents=True, exist_ok=True)
     output_file = output_folder / f"{input_file.stem}_{sheet_name}.csv"
