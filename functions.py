@@ -11,16 +11,32 @@ column_mapping = {
     #     "Time",
     #     "Day"
     # ],
-    # "pm10_avg":[
-        # "average PM10"
-    # ],
     "pm10_ug_m3": [
         "PM10 particles (mg/m3)",
         "PM10 particles (ug/m^3)",
         "PM10",
         "PM10 particles (Âµg/m^3)",
         "PM10 particles (µg/m^3)"
-    ]
+    ],
+    
+    "noise_leq": [
+        "LpAeq,T",
+        "LAeq"
+    ],
+    "noise_lmax": [
+        "LpAF,Max",
+        "LAmax"
+    ],
+    "noise_l90": [
+        "LpA90,T",
+        "LA90"
+    ],
+    "noise_lmin": [
+        "LAmin"
+    ],
+    "noise_l10": [
+        "LA10"
+    ],
 }
 
 # Dictionary used to assign the measurement type based on keywords in the filename
@@ -31,8 +47,7 @@ measure_map = {
 }
 
 
-
-# EDITED: Added regex patterns for common datetime formats
+# Regex patterns for common datetime formats
 DATETIME_PATTERNS = [
     r'^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$',      # YYYY-MM-DD HH:MM:SS
     r'^\d{2}/\d{2}/\d{4}\s\d{2}:\d{2}:\d{2}$',      # DD/MM/YYYY HH:MM:SS
@@ -133,6 +148,8 @@ def read_table_from_sheet(excel_file, sheet_name):
     # Build the dataframe from the row after the header
     df = raw.iloc[header_row + 1:].copy()
     df.columns = raw.iloc[header_row]
+    
+    df = df.iloc[:, :15]
 
     df["monitor_ref"] = sheet_name
     return df
@@ -262,152 +279,333 @@ def extract_excel_to_csv(
 
 from pathlib import Path
 import pandas as pd
+import os
 
+def combine_monthly_files(source_folder, output_folder, date_column="datetime"):
+    """
+    Read CSV files grouped by monitor reference and write/append to new CSV files.
+    
+    Args:
+        source_folder: Path to folder containing original CSV files
+        output_folder: Path to folder where grouped CSVs will be saved
+    """
 
-def combine_monthly_files(
-    input_folder,
-    output_folder,                    # EDITED: replaced output_file
-    timestamp_column="datetime"
-):
-
-    input_folder = Path(input_folder)
-    output_folder = Path(output_folder)   # EDITED
-
-    output_folder.mkdir(              # EDITED: ensure output folder exists
-        parents=True,
-        exist_ok=True
-    )
-
-    csv_files = list(input_folder.glob("*.csv"))
-
-    if not csv_files:
-        raise FileNotFoundError(
-            "No CSV files found"
-        )
-
-    dataframes = []
-
-
-    for file in csv_files:
-        df = pd.read_csv(file)
-
-        # Check monitor reference exists
-        if "monitor_ref" not in df.columns:
-            raise ValueError(
-                f"{file.name} missing monitor_ref"
-            )
-
-
-
-        # Remove leading/trailing whitespace from monitor_ref
-        df["monitor_ref"] = (
-            df["monitor_ref"]
-            .astype(str)
-            .str.strip()
-        )
+    # Create output folder if it doesn't exist
+    output_path = Path(output_folder)
+    output_path.mkdir(parents=True, exist_ok=True)
+    
+    # Clear any existing CSV files in the output folder
+    for existing_file in output_path.glob('*.csv'):
+        existing_file.unlink()
+        print(f"Cleared: {existing_file.name}")
+    
+    
+    monitor_refs = []
+    
+    # Loop through all files in the folder
+    for filename in os.listdir("csv_12_months"):
+        # Only process CSV files
+        if filename.endswith('.csv'):
+            # Remove the .csv extension
+            name_without_ext = filename.replace('.csv', '')
+            
+            # Extract the part after the last underscore
+            monitor_ref = name_without_ext.split('_')[-1].strip()
+            
+            # Add to list only if not already present (ensure uniqueness)
+            if monitor_ref not in monitor_refs:
+                monitor_refs.append(monitor_ref)
+    
+    # Create output folder if it doesn't exist
+    Path(output_folder).mkdir(parents=True, exist_ok=True)
+    
+    # Loop through all CSV files in source folder
+    for csv_file in Path(source_folder).glob('*.csv'):
+        # Extract monitor ref (part after last underscore)
+        name_without_ext = csv_file.stem
+        monitor_ref = name_without_ext.split('_')[-1].strip()
         
+        # Define the output filename
+        output_filename = f"{monitor_ref}.csv"
+        output_path = Path(output_folder) / output_filename
         
-
-        # Track origin for auditing
-        df["source_file"] = file.name
-
-        dataframes.append(df)
-
-    combined = pd.concat(
-        dataframes,
-        ignore_index=True,
-        sort=False
-    )
-
-    # Standardise timestamp
-    combined[timestamp_column] = pd.to_datetime(
-        combined[timestamp_column],
-        errors="coerce"
-    )
-
-    # Remove invalid dates
-    combined = combined.dropna(
-        subset=[timestamp_column]
-    )
-
-    # Sort by monitor then time
-    combined = combined.sort_values(
-        [
-            "monitor_ref",
-            timestamp_column
-        ]
-    )
-
-    # Remove duplicate measurements
-    duplicate_keys = [
-        "monitor_ref",
-        timestamp_column,
-        "measure_type"
-    ]
-
-    existing_keys = [
-        x for x in duplicate_keys
-        if x in combined.columns
-    ]
-
-    combined = combined.drop_duplicates(
-        subset=existing_keys,
-        keep="first"
-    )
-
-    written_files = []                 # Track updated monitor files
-
-    # Replace single CSV output with one file per monitor
-    for monitor, new_df in combined.groupby("monitor_ref"):
-        output_file = output_folder / f"{monitor}.csv"
-
-        # Load existing monitor file if present
-        if output_file.exists():
-            existing_df = pd.read_csv(
-                output_file
-            )
-
-            monitor_df = pd.concat(
-                [
-                    existing_df,
-                    new_df
-                ],
-                ignore_index=True,
-                sort=False
-            )
-
+        # Read the current CSV file
+        df = pd.read_csv(csv_file)
+        
+        # Check if output file already exists
+        if output_path.exists():
+            # Append to existing file (without writing header)
+            df.to_csv(output_path, mode='a', header=False, index=False)
+            print(f"Appended data to: {output_filename}")
         else:
-            monitor_df = new_df
+            # Create new file (with header)
+            df.to_csv(output_path, index=False)
+            print(f"Created new file: {output_filename}")
 
-        # Reapply timestamp cleaning after merging
-        monitor_df[timestamp_column] = pd.to_datetime(
-            monitor_df[timestamp_column],
-            errors="coerce"
+    for csv_file in Path(output_folder).glob('*.csv'):
+        try:
+            # Read the CSV file
+            df = pd.read_csv(csv_file)
+            
+
+            if date_column not in df.columns:
+                print(f"⚠ Column '{date_column}' not found in {csv_file.name}. Skipping.")
+                continue
+            
+            # Convert to datetime and sort
+            df[date_column] = pd.to_datetime(df[date_column])
+            df = df.sort_values(by=date_column)
+            
+            # Write back to file
+            df.to_csv(csv_file, index=False)
+            print(f"✓ Sorted {csv_file.name} by {date_column}")
+            
+        except Exception as e:
+            print(f"✗ Error sorting {csv_file.name}: {str(e)}")
+
+
+# CHECK
+ 
+# ---------------------------------------------------------------------------
+# ADDED: Gap detection and per-monitor completeness auditing
+#
+# These support the Week 2 "identify missing periods" task and produce a
+# structured audit table (rather than ad-hoc prints) so results scale to
+# hundreds of monitors and can feed straight into the Week 3 analysis.
+# ---------------------------------------------------------------------------
+ 
+def infer_expected_frequency(df, timestamp_column="datetime", fallback_freq="h"):
+    """
+    Infer the sampling interval of a monitor from its own data, rather than
+    assuming every monitor is hourly. Uses the most common gap between
+    consecutive, sorted, de-duplicated timestamps.
+ 
+    Returns a pandas Timedelta.
+    """
+    timestamps = (
+        pd.to_datetime(df[timestamp_column], errors="coerce")
+        .dropna()
+        .drop_duplicates()
+        .sort_values()
+    )
+ 
+    if len(timestamps) < 2:
+        return pd.Timedelta(fallback_freq)
+ 
+    diffs = timestamps.diff().dropna()
+ 
+    if diffs.empty:
+        return pd.Timedelta(fallback_freq)
+ 
+    # Most frequent gap = the "normal" sampling interval.
+    # Ties are broken by pandas' mode() (first value), which is fine here.
+    return diffs.mode().iloc[0]
+ 
+ 
+def detect_gaps(df, timestamp_column="datetime", freq=None, min_gap_periods=1):
+    """
+    Find contiguous missing periods in a monitor's time series.
+ 
+    Parameters
+    ----------
+    df : DataFrame for a single monitor (one measure_type ideally).
+    timestamp_column : name of the datetime column.
+    freq : expected sampling interval as a pandas offset/Timedelta.
+        If None, it is inferred from the data via infer_expected_frequency().
+    min_gap_periods : minimum number of consecutive missing timestamps
+        required to report a gap (use >1 to ignore single dropped readings).
+ 
+    Returns
+    -------
+    DataFrame with columns: gap_start, gap_end, n_missing_periods, duration
+    One row per contiguous missing block. Empty DataFrame if no gaps found.
+    """
+    timestamps = (
+        pd.to_datetime(df[timestamp_column], errors="coerce")
+        .dropna()
+        .drop_duplicates()
+        .sort_values()
+    )
+ 
+    if len(timestamps) < 2:
+        return pd.DataFrame(
+            columns=["gap_start", "gap_end", "n_missing_periods", "duration"]
         )
-
-        monitor_df = monitor_df.dropna(
-            subset=[timestamp_column]
+ 
+    if freq is None:
+        freq = infer_expected_frequency(df, timestamp_column)
+ 
+    full_index = pd.date_range(
+        start=timestamps.min(),
+        end=timestamps.max(),
+        freq=freq
+    )
+ 
+    missing = full_index.difference(timestamps)
+ 
+    if missing.empty:
+        return pd.DataFrame(
+            columns=["gap_start", "gap_end", "n_missing_periods", "duration"]
         )
-
-        # Sort monitor data
-        monitor_df = monitor_df.sort_values(
-            timestamp_column
+ 
+    # Group consecutive missing timestamps into blocks
+    missing = missing.sort_values()
+    gaps = []
+    block_start = missing[0]
+    prev = missing[0]
+ 
+    for ts in missing[1:]:
+        if ts - prev == freq:
+            # still inside the same contiguous block
+            prev = ts
+            continue
+        # block ended - record it
+        gaps.append((block_start, prev))
+        block_start = ts
+        prev = ts
+ 
+    gaps.append((block_start, prev))  # final block
+ 
+    records = []
+    for start, end in gaps:
+        n_periods = int(round((end - start) / freq)) + 1
+        if n_periods < min_gap_periods:
+            continue
+        records.append({
+            "gap_start": start,
+            "gap_end": end,
+            "n_missing_periods": n_periods,
+            "duration": end - start + freq
+        })
+ 
+    return pd.DataFrame(records)
+ 
+ 
+def audit_monitor_completeness(
+    input_folder,
+    output_folder=None,
+    timestamp_column="datetime",
+    min_gap_periods=1
+):
+    """
+    Build a structured completeness audit across every per-monitor CSV in
+    `input_folder` (i.e. the output of combine_monthly_files).
+ 
+    For each monitor file, this computes:
+      - measure_type
+      - inferred sampling frequency
+      - expected vs actual row counts, and missing/extra %
+      - duplicate row count
+      - number of gaps and the longest gap duration
+ 
+    Also writes a long-format gap detail table (one row per gap, per
+    monitor) alongside the summary, so individual missing periods can be
+    inspected directly.
+ 
+    Parameters
+    ----------
+    input_folder : folder containing one CSV per monitor.
+    output_folder : where to write audit_summary.csv and gap_details.csv.
+        Defaults to input_folder if not given.
+    timestamp_column : name of the datetime column.
+    min_gap_periods : passed through to detect_gaps().
+ 
+    Returns
+    -------
+    (summary_df, gap_details_df)
+    """
+    input_folder = Path(input_folder)
+    output_folder = Path(output_folder) if output_folder else input_folder
+    output_folder.mkdir(parents=True, exist_ok=True)
+ 
+    summary_rows = []
+    gap_detail_rows = []
+ 
+    for file in sorted(input_folder.glob("*.csv")):
+        monitor_ref = file.stem
+ 
+        try:
+            df = pd.read_csv(file, low_memory=False)
+        except Exception as e:
+            print(f"Warning: Could not read {file.name}: {e}")
+            continue
+ 
+        if timestamp_column not in df.columns:
+            print(f"Warning: {file.name} has no '{timestamp_column}' column, skipping")
+            continue
+ 
+        df[timestamp_column] = pd.to_datetime(df[timestamp_column], errors="coerce")
+        df = df.dropna(subset=[timestamp_column])
+ 
+        if df.empty:
+            print(f"Warning: {file.name} has no valid timestamps, skipping")
+            continue
+ 
+        measure_type = (
+            df["measure_type"].mode().iloc[0]
+            if "measure_type" in df.columns and not df["measure_type"].mode().empty
+            else None
         )
-
-        # Remove duplicates across old + new data
-        monitor_df = monitor_df.drop_duplicates(
-            subset=existing_keys,
-            keep="first"
+ 
+        freq = infer_expected_frequency(df, timestamp_column)
+ 
+        expected_index = pd.date_range(
+            start=df[timestamp_column].min(),
+            end=df[timestamp_column].max(),
+            freq=freq
         )
-
-        # Rewrite the monitor file safely
-        monitor_df.to_csv(
-            output_file,
-            index=False
+        expected_rows = len(expected_index)
+        actual_rows = df[timestamp_column].nunique()
+ 
+        missing_rows = max(expected_rows - actual_rows, 0)
+        extra_rows = max(actual_rows - expected_rows, 0)
+        missing_pct = (missing_rows / expected_rows * 100) if expected_rows else 0
+        extra_pct = (extra_rows / expected_rows * 100) if expected_rows else 0
+ 
+        duplicate_count = int(df.duplicated().sum())
+ 
+        gaps = detect_gaps(
+            df,
+            timestamp_column=timestamp_column,
+            freq=freq,
+            min_gap_periods=min_gap_periods
         )
-
-        written_files.append(
-            output_file
-        )
-
-    return written_files               
+ 
+        for _, gap in gaps.iterrows():
+            gap_detail_rows.append({
+                "monitor_ref": monitor_ref,
+                "measure_type": measure_type,
+                **gap.to_dict()
+            })
+ 
+        summary_rows.append({
+            "monitor_ref": monitor_ref,
+            "measure_type": measure_type,
+            "inferred_freq": freq,
+            "date_range_start": df[timestamp_column].min(),
+            "date_range_end": df[timestamp_column].max(),
+            "expected_rows": expected_rows,
+            "actual_rows": actual_rows,
+            "missing_rows": missing_rows,
+            "missing_pct": round(missing_pct, 2),
+            "extra_rows": extra_rows,
+            "extra_pct": round(extra_pct, 2),
+            "duplicate_count": duplicate_count,
+            "n_gaps": len(gaps),
+            "longest_gap": gaps["duration"].max() if not gaps.empty else pd.Timedelta(0),
+        })
+ 
+    summary_df = pd.DataFrame(summary_rows).sort_values("missing_pct", ascending=False)
+    gap_details_df = pd.DataFrame(gap_detail_rows)
+ 
+    summary_df.to_csv(output_folder / "audit_summary.csv", index=False)
+    gap_details_df.to_csv(output_folder / "gap_details.csv", index=False)
+ 
+    print(f"Audited {len(summary_df)} monitors.")
+    print(f"  - {(summary_df['missing_pct'] > 10).sum()} monitors have >10% missing rows")
+    print(f"  - {(summary_df['duplicate_count'] > 0).sum()} monitors have duplicate rows")
+    print(f"  - {(summary_df['n_gaps'] > 0).sum()} monitors have at least one gap")
+    print(f"Written: {output_folder / 'audit_summary.csv'}")
+    print(f"Written: {output_folder / 'gap_details.csv'}")
+ 
+    return summary_df, gap_details_df
