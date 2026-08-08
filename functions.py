@@ -42,8 +42,8 @@ column_mapping = {
 # Dictionary used to assign the measurement type based on keywords in the filename
 measure_map = {
     "air_quality": ["air", "dust"],
-    "noise": ["noise"], 
-    "vibration": ["vibration"]
+    "noise/vibration": ["noise", "vibration"]
+    # "vibration": ["vibration"]
 }
 
 
@@ -331,16 +331,30 @@ def combine_monthly_files(source_folder, output_folder, date_column="datetime"):
         
         # Read the current CSV file
         df = pd.read_csv(csv_file)
+        df["source_file"] = csv_file.stem
         
-        # Check if output file already exists
         if output_path.exists():
-            # Append to existing file (without writing header)
-            df.to_csv(output_path, mode='a', header=False, index=False)
-            print(f"Appended data to: {output_filename}")
+            existing_columns = pd.read_csv(output_path, nrows=0).columns.tolist()
+        
+            # Align the incoming dataframe to the existing output structure
+            df = df.reindex(columns=existing_columns)
+        
+            df.to_csv(output_path, mode="a", header=False, index=False)
         else:
-            # Create new file (with header)
-            df.to_csv(output_path, index=False)
-            print(f"Created new file: {output_filename}")
+            df.to_csv(output_path, index=False)    
+
+
+        if "measure_type" in df.columns:
+            invalid_measure_types = ~df["measure_type"].isin(
+                ["air_quality", "noise/vibration"]
+            )
+        
+            if invalid_measure_types.any():
+                print(
+                    f"WARNING: {csv_file.name} contains "
+                    f"{invalid_measure_types.sum()} invalid measure_type values"
+                )
+            
 
     for csv_file in Path(output_folder).glob('*.csv'):
         try:
