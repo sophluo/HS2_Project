@@ -367,7 +367,7 @@ def combine_monthly_files(source_folder, output_folder, date_column="datetime"):
                 continue
             
             # Convert to datetime and sort
-            df[date_column] = pd.to_datetime(df[date_column])
+            df[date_column] = pd.to_datetime(df[date_column], errors='coerce')
             df = df.sort_values(by=date_column)
             
             # Write back to file
@@ -623,3 +623,127 @@ def audit_monitor_completeness(
     print(f"Written: {output_folder / 'gap_details.csv'}")
  
     return summary_df, gap_details_df
+
+
+
+
+
+
+
+
+
+# ---------------------------------------------------------------------------
+# Abnormal value detection
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Abnormal value detection – simple version
+# ---------------------------------------------------------------------------
+
+# Only columns listed here will be checked for physical limits.
+# Any other numeric columns will be skipped (no error).
+physical_limits = {
+    "pm10_ug_m3": (0, 2000),
+    "noise_leq": (0, 150),
+    "noise_lmax": (0, 160),
+    "noise_l90": (0, 150),
+    "noise_lmin": (0, 150),
+    "noise_l10": (0, 150),
+    "PPV": (0, 50),
+}
+
+def audit_abnormal_values(input_folder, output_folder=None):
+    """
+    For each monitor CSV, flag rows where:
+      - values fall outside physical_limits
+      - values are beyond 1.5 * IQR (statistical outlier)
+
+    Writes:
+      - abnormal_summary.csv  : per-monitor counts
+      - abnormal_details.csv  : every flagged row with reason(s)
+    """
+    input_folder = Path(input_folder)
+    output_folder = Path(output_folder) if output_folder else input_folder
+    output_folder.mkdir(parents=True, exist_ok=True)
+
+    summary_rows = []
+    all_flagged = []
+
+    for file in sorted(input_folder.glob("*.csv")):
+        monitor = file.stem
+
+        try:
+            df = pd.read_csv(file, low_memory=False)
+        except Exception as e:
+            print(f"Skipping {file.name}: {e}")
+            continue
+
+        # Must have a datetime column
+        if "datetime" not in df.columns:
+            continue
+        df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
+        df = df.dropna(subset=["datetime"])
+        if df.empty:
+            continue
+
+        # Which columns to check? Only those in physical_limits that actually exist
+        check_cols = [c for c in df.columns if c in physical_limits and pd.api.types.is_numeric_dtype(df[c])]
+        if not check_cols:
+            continue
+
+        # ---- 1) Physical outliers ----
+        phys_mask = pd.Series(False, index=df.index)
+        for col in check_cols:
+            lower, upper = physical_limits[col]
+            phys_mask |= (df[col] < lower) | (df[col] > upper)
+
+        # ---- 2) Statistical outliers (IQR) ----
+        stat_mask = pd.Series(False, index=df.index)
+        for col in check_cols:
+            series = df[col].dropna()
+            if len(series) < 4:
+                continue
+            q1 = series.quantile(0.25)
+            q3 = series.quantile(0.75)
+            iqr = q3 - q1
+            if iqr == 0:
+                continue
+            lower = q1 - 1.5 * iqr
+            upper = q3 + 1.5 * iqr
+            stat_mask |= (df[col] < lower) | (df[col] > upper)
+
+        # Combine
+        any_flag = phys_mask | stat_mask
+        n_phys = phys_mask.sum()
+        n_stat = stat_mask.sum()
+
+        summary_rows.append({
+            "monitor": monitor,
+            "rows": len(df),
+            "physical_outliers": n_phys,
+            "statistical_outliers": n_stat,
+            "total_flagged": any_flag.sum(),
+            "flag_percent": round(any_flag.sum() / len(df) * 100, 2)
+        })
+
+        # Save details for this monitor
+        if any_flag.sum() > 0:
+            flagged = df[any_flag].copy()
+            flagged["monitor"] = monitor
+            flagged["flag_physical"] = phys_mask[any_flag]
+            flagged["flag_statistical"] = stat_mask[any_flag]
+            all_flagged.append(flagged)
+
+    # Write summary
+    summary_df = pd.DataFrame(summary_rows).sort_values("flag_percent", ascending=False)
+    summary_df.to_csv(output_folder / "abnormal_summary.csv", index=False)
+
+    # Write details
+    if all_flagged:
+        detail_df = pd.concat(all_flagged, ignore_index=True)
+        detail_df.to_csv(output_folder / "abnormal_details.csv", index=False)
+        print(f"Flagged {len(detail_df)} rows across {len(summary_df)} monitors.")
+    else:
+        print("No abnormal values found.")
+
+    print(f"Output in: {output_folder}")
+    return summary_df
