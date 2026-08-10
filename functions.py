@@ -37,6 +37,18 @@ column_mapping = {
     "noise_l10": [
         "LA10"
     ],
+    "ppv_x": [
+        "PPV (X-Axis)",
+        "PPV (X)"
+    ],
+    "ppv_y": [
+        "PPV (Y-Axis)",
+        "PPV (Y)"
+    ],
+    "ppv_z": [
+        "PPV (Z-Axis)",
+        "PPV (Z)"
+    ]
 }
 
 # Dictionary used to assign the measurement type based on keywords in the filename
@@ -103,7 +115,6 @@ def read_table_from_sheet(excel_file, sheet_name):
         "timestamp", "datetime", "date", "time",
         "pm10", "pm2.5", "particles",
         "noise", "vibration",
-        "average", "avg", "max", "min", "limit", "alarm",
         "ug/m3", "µg/m³", "db", "frequency"
     ]
 
@@ -299,23 +310,6 @@ def combine_monthly_files(source_folder, output_folder, date_column="datetime"):
         existing_file.unlink()
         print(f"Cleared: {existing_file.name}")
     
-    
-    monitor_refs = []
-    
-    # Loop through all files in the folder
-    for filename in os.listdir("csv_12_months"):
-        # Only process CSV files
-        if filename.endswith('.csv'):
-            # Remove the .csv extension
-            name_without_ext = filename.replace('.csv', '')
-            
-            # Extract the part after the last underscore
-            monitor_ref = name_without_ext.split('_')[-1].strip()
-            
-            # Add to list only if not already present (ensure uniqueness)
-            if monitor_ref not in monitor_refs:
-                monitor_refs.append(monitor_ref)
-    
     # Create output folder if it doesn't exist
     Path(output_folder).mkdir(parents=True, exist_ok=True)
     
@@ -379,14 +373,7 @@ def combine_monthly_files(source_folder, output_folder, date_column="datetime"):
 
 
 # CHECK
- 
-# ---------------------------------------------------------------------------
-# ADDED: Gap detection and per-monitor completeness auditing
-#
-# These support the Week 2 "identify missing periods" task and produce a
-# structured audit table (rather than ad-hoc prints) so results scale to
-# hundreds of monitors and can feed straight into the Week 3 analysis.
-# ---------------------------------------------------------------------------
+# Gap detection and per-monitor completeness auditing
  
 def infer_expected_frequency(df, timestamp_column="datetime", fallback_freq="h"):
     """
@@ -412,7 +399,6 @@ def infer_expected_frequency(df, timestamp_column="datetime", fallback_freq="h")
         return pd.Timedelta(fallback_freq)
  
     # Most frequent gap = the "normal" sampling interval.
-    # Ties are broken by pandas' mode() (first value), which is fine here.
     return diffs.mode().iloc[0]
  
  
@@ -635,10 +621,6 @@ def audit_monitor_completeness(
 # ---------------------------------------------------------------------------
 # Abnormal value detection
 # ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# Abnormal value detection – simple version
-# ---------------------------------------------------------------------------
-
 # Only columns listed here will be checked for physical limits.
 # Any other numeric columns will be skipped (no error).
 physical_limits = {
