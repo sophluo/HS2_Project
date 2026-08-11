@@ -166,7 +166,6 @@ def read_table_from_sheet(excel_file, sheet_name):
     return df
 
 
-
 def standardise_columns(df):
     """
     Rename columns into a consistent format.
@@ -195,14 +194,11 @@ def standardise_columns(df):
                 if any(alt in col_clean for alt in alt_lower):
                     rename_dict[col] = standard_name
     
-    
 
     # Rename columns using dictionary
     df = df.rename(columns=rename_dict)
 
     return df
-
-
 
 
 # Added a simple in-memory cache keyed by the ExcelFile object's identity,
@@ -234,8 +230,6 @@ def get_measure_type(excel_file, sheet_name):
     return None
 
 
-
-
 def extract_excel_to_csv(
     input_file,
     output_folder,
@@ -259,7 +253,6 @@ def extract_excel_to_csv(
         .str.strip()
     )
 
-
     df = standardise_columns(df)
 
     # # Remove duplicate columns by content
@@ -268,10 +261,7 @@ def extract_excel_to_csv(
     # # # Remove duplicate columns (keep first occurrence)
     # # df = df.loc[:, ~df.columns.duplicated(keep='first')]
 
-
-
     df["measure_type"] = get_measure_type(excel_source, sheet_name)  
-
 
     before = len(df)
     duplicate_indexes = df[df.duplicated()].index
@@ -337,7 +327,6 @@ def combine_monthly_files(source_folder, output_folder, date_column="datetime"):
         else:
             df.to_csv(output_path, index=False)    
 
-
         if "measure_type" in df.columns:
             invalid_measure_types = ~df["measure_type"].isin(
                 ["air_quality", "noise/vibration"]
@@ -349,12 +338,10 @@ def combine_monthly_files(source_folder, output_folder, date_column="datetime"):
                     f"{invalid_measure_types.sum()} invalid measure_type values"
                 )
             
-
     for csv_file in Path(output_folder).glob('*.csv'):
         try:
             # Read the CSV file
             df = pd.read_csv(csv_file)
-            
 
             if date_column not in df.columns:
                 print(f"⚠ Column '{date_column}' not found in {csv_file.name}. Skipping.")
@@ -554,14 +541,37 @@ def audit_monitor_completeness(
             end=df[timestamp_column].max(),
             freq=freq
         )
+
+        period_start = pd.Timestamp("2025-02-01 00:00:00")
+        period_end = pd.Timestamp("2026-03-01 00:00:00")
+    
+        expected_index_12_months = pd.date_range(
+            start=period_start,
+            end=period_end,
+            freq=freq,
+            inclusive="left"
+        )
+    
+        df_12_months = df[
+            (df[timestamp_column] >= period_start) &
+            (df[timestamp_column] < period_end)
+        ]
+    
         expected_rows = len(expected_index)
+        expected_rows_12_months = len(expected_index_12_months)
         actual_rows = df[timestamp_column].nunique()
+        actual_rows_12_months = df_12_months[timestamp_column].nunique()
  
         missing_rows = max(expected_rows - actual_rows, 0)
+        missing_rows_12_months = max(expected_rows_12_months - actual_rows_12_months, 0)
         extra_rows = max(actual_rows - expected_rows, 0)
         missing_pct = (missing_rows / expected_rows * 100) if expected_rows else 0
+        missing_pct_12_months = (missing_rows_12_months / expected_rows_12_months * 100 if expected_rows_12_months else 0)
         extra_pct = (extra_rows / expected_rows * 100) if expected_rows else 0
- 
+        extra_rows_12_months = max(actual_rows_12_months - expected_rows_12_months, 0)
+        
+        extra_pct_12_months = (extra_rows_12_months / expected_rows_12_months * 100 if expected_rows_12_months else 0)
+        
         duplicate_count = int(df.duplicated().sum())
  
         gaps = detect_gaps(
@@ -585,15 +595,22 @@ def audit_monitor_completeness(
             "date_range_start": df[timestamp_column].min(),
             "date_range_end": df[timestamp_column].max(),
             "expected_rows": expected_rows,
+            "expected_rows_12_months": expected_rows_12_months,
             "actual_rows": actual_rows,
+            "actual_rows_12_months": actual_rows_12_months,
             "missing_rows": missing_rows,
+            "missing_rows_12_months": missing_rows_12_months,
             "missing_pct": round(missing_pct, 2),
+            "missing_pct_12_months": round(missing_pct_12_months, 2),
             "extra_rows": extra_rows,
+            "extra_rows_12_months": extra_rows_12_months,
             "extra_pct": round(extra_pct, 2),
+            "extra_pct_12_months": round(extra_pct_12_months, 2),
             "duplicate_count": duplicate_count,
             "n_gaps": len(gaps),
             "longest_gap": gaps["duration"].max() if not gaps.empty else pd.Timedelta(0),
         })
+    
  
     summary_df = pd.DataFrame(summary_rows).sort_values("missing_pct", ascending=False)
     gap_details_df = pd.DataFrame(gap_detail_rows)
@@ -611,18 +628,9 @@ def audit_monitor_completeness(
     return summary_df, gap_details_df
 
 
-
-
-
-
-
-
-
 # ---------------------------------------------------------------------------
 # Abnormal value detection
 # ---------------------------------------------------------------------------
-# Only columns listed here will be checked for physical limits.
-# Any other numeric columns will be skipped (no error).
 physical_limits = {
     "pm10_ug_m3": (0, 2000),
     "noise_leq": (0, 150),
