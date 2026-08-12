@@ -31,15 +31,24 @@ column_mapping = {
         "LA10"
     ],
     "ppv_x": [
+        "PPV\n(X-axis)",
         "PPV (X-Axis)",
+        "PPV\n(x-axis)",
+        "PPV (x-Axis)",
         "PPV (X)"
     ],
     "ppv_y": [
+        "PPV\n(Y-Axis)",
         "PPV (Y-Axis)",
+        "PPV\n(y-Axis)",
+        "PPV (y-Axis)",
         "PPV (Y)"
     ],
     "ppv_z": [
+        "PPV\n(Z-Axis)",
         "PPV (Z-Axis)",
+        "PPV\n(z-Axis)",
+        "PPV (z-Axis)",
         "PPV (Z)"
     ]
 }
@@ -170,26 +179,17 @@ def standardise_columns(df):
             rename_dict[col] = "datetime"
             break  # Only rename the first detected datetime column
 
-    
     for standard_name, alternatives in column_mapping.items():
-            # Pre-compile lowercase alternatives once
-            alt_lower = [alt.lower() for alt in alternatives]
-            
-            for col in df.columns:
-
-                 # Skip if already renamed as datetime
-                if col in rename_dict:
-                    continue
-                
-                col_clean = str(col).strip().lower()
-                
-                if any(alt in col_clean for alt in alt_lower):
-                    rename_dict[col] = standard_name
-    
+        alt_lower = [alt.lower() for alt in alternatives]
+        for col in df.columns:
+            if col in rename_dict:
+                continue
+            col_clean = str(col).strip().lower()
+            if any(alt in col_clean for alt in alt_lower):
+                rename_dict[col] = standard_name
 
     # Rename columns using dictionary
     df = df.rename(columns=rename_dict)
-
     return df
 
 
@@ -197,45 +197,43 @@ def standardise_columns(df):
 # so metadata is only read once per workbook instead of once per sheet.
 _metadata_cache = {}
 
-def get_measure_type(excel_file, sheet_name):
+# <-- NEW: Column‑based classification function -->
+def classify_measure_type_from_columns(df):
     """
-    Find the first matching keyword in the metadata sheet (sheet 0) 
-    to determine the type of measure (air quality, noise, or vibration).
+    Examine the standardised column names to decide the type of measurement.
+    Returns 'air_quality', 'noise', 'vibration', or None.
     """
-    key = id(excel_file) 
-
-    if key not in _metadata_cache:
-        try:
-            metadata = pd.read_excel(excel_file, sheet_name=0, header=None, nrows=10)
-            metadata_text = " ".join(metadata.astype(str).values.flatten()).lower()
-        except Exception as e:
-            print(f"Warning: Could not read metadata from {excel_file}: {e}")
-            metadata_text = ""
-        _metadata_cache[key] = metadata_text 
-
-    metadata_text = _metadata_cache[key] 
-
-    for measure_type, keywords in measure_map.items():
-        if any(keyword in metadata_text for keyword in keywords):
-            return measure_type
-
+    cols = set(df.columns)
+    if "pm10_ug_m3" in cols:
+        return "air_quality"
+    # Noise columns (at least one of these indicates noise)
+    noise_cols = {"noise_leq", "noise_lmax", "noise_l90", "noise_lmin", "noise_l10"}
+    if noise_cols.intersection(cols):
+        return "noise"
+    # Vibration columns (any of the three PPV axes)
+    vibration_cols = {"ppv_x", "ppv_y", "ppv_z"}
+    if vibration_cols.intersection(cols):
+        return "vibration"
     return None
 
 
+
+# <-- MODIFIED: extract_excel_to_csv now uses column‑based classification -->
 def extract_excel_to_csv(
     input_file,
     output_folder,
     sheet_name,
-    xls=None  # Optional pre-opened ExcelFile, avoids re-reading the file from disk
+    xls=None  # Optional pre‑opened ExcelFile
 ):
     """
-    Reads an Excel file and saves it as CSV.
+    Reads an Excel file, extracts the data table from a given sheet,
+    standardises columns, classifies the measure type by columns,
+    and saves as CSV.
     """
-
     input_file = Path(input_file)
     output_folder = Path(output_folder)
 
-    excel_source = xls if xls is not None else input_file  
+    excel_source = xls if xls is not None else input_file
 
     df = read_table_from_sheet(excel_source, sheet_name)
 
@@ -247,19 +245,19 @@ def extract_excel_to_csv(
 
     df = standardise_columns(df)
 
-    # # Remove duplicate columns by content
-    # df = df.T.drop_duplicates().T
+    # <-- NEW: Classify type from columns, not from metadata -->
+    measure_type = classify_measure_type_from_columns(df)
+    if measure_type is None:
+        # Fallback: if no recognised columns, keep as empty or "unknown"
+        measure_type = "unknown"
+        print(f"Warning: Could not classify {sheet_name} in {input_file.name} – columns: {list(df.columns)}")
+    df["measure_type"] = measure_type
 
-    # # # Remove duplicate columns (keep first occurrence)
-    # # df = df.loc[:, ~df.columns.duplicated(keep='first')]
-
-    df["measure_type"] = get_measure_type(excel_source, sheet_name)  
-
+    # ---- Remove duplicates (unchanged) ----
     before = len(df)
     duplicate_indexes = df[df.duplicated()].index
     df = df.drop_duplicates()
     removed = before - len(df)
-    
     if removed:
         print(f"Removed {removed} duplicates from {sheet_name}. Indexes {duplicate_indexes.tolist()}")
 
@@ -268,6 +266,7 @@ def extract_excel_to_csv(
     df.to_csv(output_file, index=False)
 
     return output_file
+
 
 
 from pathlib import Path
@@ -376,7 +375,7 @@ def combine_monthly_files(
         if "measure_type" in df.columns:
 
             invalid_measure_types = ~df["measure_type"].isin(
-                ["air_quality", "noise/vibration"]
+                ["air_quality", "noise", "vibration"]
             )
 
             if invalid_measure_types.any():
