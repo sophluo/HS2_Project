@@ -1057,12 +1057,12 @@ def audit_monitor_completeness(
 # ---------------------------------------------------------------------------
 physical_limits = {
     "pm10_ug_m3": (0, 2000),
-    "noise_leq": (0, 150),
-    "noise_lmax": (0, 160),
-    "noise_l90": (0, 150),
-    "noise_lmin": (0, 150),
-    "noise_l10": (0, 150),
-    "PPV": (0, 50),
+    "noise_leq": (0, 120),
+    "noise_lmax": (0, 140),
+    "noise_l90": (0, 120),
+    "noise_lmin": (0, 120),
+    "noise_l10": (0, 130),
+    "PPV": (0, 25),
 }
 
 
@@ -1232,7 +1232,7 @@ def audit_abnormal_values(
             n_stat = stat_mask.sum()
 
             summary_rows.append({
-                "monitor": monitor,
+                "monitor_ref": monitor,
                 "rows": len(df),
                 "physical_outliers": n_phys,
                 "statistical_outliers": n_stat,
@@ -1251,7 +1251,7 @@ def audit_abnormal_values(
 
                 flagged = df[any_flag].copy()
 
-                flagged["monitor"] = monitor
+                flagged["monitor_ref"] = monitor
 
                 flagged["flag_physical"] = (
                     phys_mask[any_flag]
