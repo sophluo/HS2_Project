@@ -245,7 +245,7 @@ def extract_excel_to_csv(
 
     df = standardise_columns(df)
 
-    # <-- NEW: Classify type from columns, not from metadata -->
+    # Classify type from columns, not from metadata
     measure_type = classify_measure_type_from_columns(df)
     if measure_type is None:
         # Fallback: if no recognised columns, keep as empty or "unknown"
@@ -253,7 +253,7 @@ def extract_excel_to_csv(
         print(f"Warning: Could not classify {sheet_name} in {input_file.name} – columns: {list(df.columns)}")
     df["measure_type"] = measure_type
 
-    # ---- Remove duplicates (unchanged) ----
+    # Remove duplicates
     before = len(df)
     duplicate_indexes = df[df.duplicated()].index
     df = df.drop_duplicates()
@@ -329,23 +329,31 @@ def combine_monthly_files(
 
         # Determine the correct output folder from the source filename
         source_name = csv_file.stem.lower()
-
+        measure_type = df["measure_type"].iloc[0]
+        
         if "north" in source_name:
-            output_path = output_path_north / output_filename
-
+            output_folder = output_path_north / measure_type
+        
         elif "central" in source_name:
-            output_path = output_path_central / output_filename
-
+            output_folder = output_path_central / measure_type
+        
         elif "south" in source_name:
-            output_path = output_path_south / output_filename
-
+            output_folder = output_path_south / measure_type
+        
         else:
-            # Keep this warning because the file cannot be categorised
             print(
                 f"WARNING: Could not determine region for "
                 f"{csv_file.name}. Skipping."
             )
             continue
+        
+        # Create the folder if it doesn't already exist
+        output_folder.mkdir(parents=True, exist_ok=True)
+        
+        # Create the full output file path
+        output_path = output_folder / output_filename
+        
+
 
         # Append to existing file or create a new file
         if output_path.exists():
@@ -425,8 +433,6 @@ def combine_monthly_files(
                 )
 
 
-
-# CHECK
 # Gap detection and per-monitor completeness auditing
  
 def infer_expected_frequency(df, timestamp_column="datetime", fallback_freq="h"):
@@ -588,207 +594,174 @@ def audit_monitor_completeness(
         summary_rows = []
         gap_detail_rows = []
 
-        for file in sorted(input_folder.glob("*.csv")):
-            monitor_ref = file.stem
+        # ----------------------------------------------------
+        # Look for CSV files in each measure-type subfolder
+        # ----------------------------------------------------
+        for measure_type_folder in ["air_quality", "noise", "vibration"]:
+            measure_folder = input_folder / measure_type_folder
 
-            try:
-                df = pd.read_csv(file, low_memory=False)
-            except Exception as e:
-                print(f"Warning: Could not read {file.name}: {e}")
+            if not measure_folder.exists():
+                print(f"Warning: {measure_folder} does not exist, skipping")
                 continue
 
-            if timestamp_column not in df.columns:
-                print(
-                    f"Warning: {file.name} has no "
-                    f"'{timestamp_column}' column, skipping"
+            for file in sorted(measure_folder.rglob("*.csv")):
+                monitor_ref = file.stem
+
+                try:
+                    df = pd.read_csv(file)
+                except Exception as e:
+                    print(f"Warning: Could not read {file.name}: {e}")
+                    continue
+
+                if timestamp_column not in df.columns:
+                    print(
+                        f"Warning: {file.name} has no "
+                        f"'{timestamp_column}' column, skipping"
+                    )
+                    continue
+
+                # ---- Process this monitor ----
+                df[timestamp_column] = pd.to_datetime(
+                    df[timestamp_column],
+                    errors="coerce"
                 )
-                continue
 
-            df[timestamp_column] = pd.to_datetime(
-                df[timestamp_column],
-                errors="coerce"
-            )
+                df = df.dropna(subset=[timestamp_column])
 
-            df = df.dropna(subset=[timestamp_column])
+                if df.empty:
+                    print(
+                        f"Warning: {file.name} has no valid timestamps, skipping"
+                    )
+                    continue
 
-            if df.empty:
-                print(
-                    f"Warning: {file.name} has no valid timestamps, skipping"
+                # Determine measure type
+                measure_type = (
+                    df["measure_type"].mode().iloc[0]
+                    if (
+                        "measure_type" in df.columns
+                        and not df["measure_type"].mode().empty
+                    )
+                    else None
                 )
-                continue
 
-            # ----------------------------------------------------
-            # Determine measure type
-            # ----------------------------------------------------
-            measure_type = (
-                df["measure_type"].mode().iloc[0]
-                if (
-                    "measure_type" in df.columns
-                    and not df["measure_type"].mode().empty
+                # Infer expected sampling frequency
+                freq = infer_expected_frequency(
+                    df,
+                    timestamp_column
                 )
-                else None
-            )
 
-            # ----------------------------------------------------
-            # Infer expected sampling frequency
-            # ----------------------------------------------------
-            freq = infer_expected_frequency(
-                df,
-                timestamp_column
-            )
+                # Expected rows over actual file date range
+                expected_index = pd.date_range(
+                    start=df[timestamp_column].min(),
+                    end=df[timestamp_column].max(),
+                    freq=freq
+                )
 
-            # ----------------------------------------------------
-            # Expected rows over actual file date range
-            # ----------------------------------------------------
-            expected_index = pd.date_range(
-                start=df[timestamp_column].min(),
-                end=df[timestamp_column].max(),
-                freq=freq
-            )
+                # Fixed 12-month audit period
+                period_start = pd.Timestamp("2025-02-01 00:00:00")
+                period_end = pd.Timestamp("2026-02-01 00:00:00")
 
-            # ----------------------------------------------------
-            # Fixed 12-month audit period
-            # ----------------------------------------------------
-            period_start = pd.Timestamp("2025-02-01 00:00:00")
-            period_end = pd.Timestamp("2026-02-01 00:00:00")
+                expected_index_12_months = pd.date_range(
+                    start=period_start,
+                    end=period_end,
+                    freq=freq,
+                    inclusive="left"
+                )
 
-            expected_index_12_months = pd.date_range(
-                start=period_start,
-                end=period_end,
-                freq=freq,
-                inclusive="left"
-            )
+                df_12_months = df[
+                    (df[timestamp_column] >= period_start) &
+                    (df[timestamp_column] < period_end)
+                ]
 
-            df_12_months = df[
-                (df[timestamp_column] >= period_start) &
-                (df[timestamp_column] < period_end)
-            ]
+                # Row counts
+                expected_rows = len(expected_index)
+                expected_rows_12_months = len(expected_index_12_months)
 
-            # ----------------------------------------------------
-            # Row counts
-            # ----------------------------------------------------
-            expected_rows = len(expected_index)
-            expected_rows_12_months = len(expected_index_12_months)
+                actual_rows = df[timestamp_column].nunique()
+                actual_rows_12_months = (
+                    df_12_months[timestamp_column].nunique()
+                )
 
-            actual_rows = df[timestamp_column].nunique()
-            actual_rows_12_months = (
-                df_12_months[timestamp_column].nunique()
-            )
+                missing_rows = max(expected_rows - actual_rows, 0)
+                missing_rows_12_months = max(
+                    expected_rows_12_months - actual_rows_12_months, 0
+                )
 
-            # ----------------------------------------------------
-            # Missing rows
-            # ----------------------------------------------------
-            missing_rows = max(
-                expected_rows - actual_rows,
-                0
-            )
+                missing_pct = (
+                    missing_rows / expected_rows * 100
+                    if expected_rows
+                    else 0
+                )
+                missing_pct_12_months = (
+                    missing_rows_12_months / expected_rows_12_months * 100
+                    if expected_rows_12_months
+                    else 0
+                )
 
-            missing_rows_12_months = max(
-                expected_rows_12_months - actual_rows_12_months,
-                0
-            )
+                extra_rows = max(actual_rows - expected_rows, 0)
+                extra_rows_12_months = max(
+                    actual_rows_12_months - expected_rows_12_months, 0
+                )
 
-            missing_pct = (
-                missing_rows / expected_rows * 100
-                if expected_rows
-                else 0
-            )
+                extra_pct = (
+                    extra_rows / expected_rows * 100
+                    if expected_rows
+                    else 0
+                )
+                extra_pct_12_months = (
+                    extra_rows_12_months / expected_rows_12_months * 100
+                    if expected_rows_12_months
+                    else 0
+                )
 
-            missing_pct_12_months = (
-                missing_rows_12_months /
-                expected_rows_12_months * 100
-                if expected_rows_12_months
-                else 0
-            )
+                duplicate_count = int(df.duplicated().sum())
 
-            # ----------------------------------------------------
-            # Extra rows
-            # ----------------------------------------------------
-            extra_rows = max(
-                actual_rows - expected_rows,
-                0
-            )
+                # Detect gaps
+                gaps = detect_gaps(
+                    df,
+                    timestamp_column=timestamp_column,
+                    freq=freq,
+                    min_gap_periods=min_gap_periods
+                )
 
-            extra_rows_12_months = max(
-                actual_rows_12_months -
-                expected_rows_12_months,
-                0
-            )
+                # Add gap details
+                for _, gap in gaps.iterrows():
+                    gap_detail_rows.append({
+                        "monitor_ref": monitor_ref,
+                        "measure_type": measure_type,
+                        **gap.to_dict()
+                    })
 
-            extra_pct = (
-                extra_rows / expected_rows * 100
-                if expected_rows
-                else 0
-            )
-
-            extra_pct_12_months = (
-                extra_rows_12_months /
-                expected_rows_12_months * 100
-                if expected_rows_12_months
-                else 0
-            )
-
-            # ----------------------------------------------------
-            # Duplicates
-            # ----------------------------------------------------
-            duplicate_count = int(
-                df.duplicated().sum()
-            )
-
-            # ----------------------------------------------------
-            # Detect gaps
-            # ----------------------------------------------------
-            gaps = detect_gaps(
-                df,
-                timestamp_column=timestamp_column,
-                freq=freq,
-                min_gap_periods=min_gap_periods
-            )
-
-            # Add gap details
-            for _, gap in gaps.iterrows():
-                gap_detail_rows.append({
+                # Add summary
+                summary_rows.append({
                     "monitor_ref": monitor_ref,
                     "measure_type": measure_type,
-                    **gap.to_dict()
+                    "inferred_freq": freq,
+                    "date_range_start": df[timestamp_column].min(),
+                    "date_range_end": df[timestamp_column].max(),
+                    "expected_rows": expected_rows,
+                    "expected_rows_12_months": expected_rows_12_months,
+                    "actual_rows": actual_rows,
+                    "actual_rows_12_months": actual_rows_12_months,
+                    "missing_rows": missing_rows,
+                    "missing_rows_12_months": missing_rows_12_months,
+                    "missing_pct": round(missing_pct, 2),
+                    "missing_pct_12_months": round(missing_pct_12_months, 2),
+                    "extra_rows": extra_rows,
+                    "extra_rows_12_months": extra_rows_12_months,
+                    "extra_pct": round(extra_pct, 2),
+                    "extra_pct_12_months": round(extra_pct_12_months, 2),
+                    "duplicate_count": duplicate_count,
+                    "n_gaps": len(gaps),
+                    "longest_gap": (
+                        gaps["duration"].max()
+                        if not gaps.empty
+                        else pd.Timedelta(0)
+                    ),
                 })
 
-            # Add summary
-            summary_rows.append({
-                "monitor_ref": monitor_ref,
-                "measure_type": measure_type,
-                "inferred_freq": freq,
-                "date_range_start": df[timestamp_column].min(),
-                "date_range_end": df[timestamp_column].max(),
-                "expected_rows": expected_rows,
-                "expected_rows_12_months": expected_rows_12_months,
-                "actual_rows": actual_rows,
-                "actual_rows_12_months": actual_rows_12_months,
-                "missing_rows": missing_rows,
-                "missing_rows_12_months": missing_rows_12_months,
-                "missing_pct": round(missing_pct, 2),
-                "missing_pct_12_months": round(
-                    missing_pct_12_months,
-                    2
-                ),
-                "extra_rows": extra_rows,
-                "extra_rows_12_months": extra_rows_12_months,
-                "extra_pct": round(extra_pct, 2),
-                "extra_pct_12_months": round(
-                    extra_pct_12_months,
-                    2
-                ),
-                "duplicate_count": duplicate_count,
-                "n_gaps": len(gaps),
-                "longest_gap": (
-                    gaps["duration"].max()
-                    if not gaps.empty
-                    else pd.Timedelta(0)
-                ),
-            })
-
         # --------------------------------------------------------
-        # Create DataFrames
+        # Create dataframes
         # --------------------------------------------------------
         summary_df = pd.DataFrame(summary_rows)
 
@@ -803,42 +776,25 @@ def audit_monitor_completeness(
         # --------------------------------------------------------
         # Write regional audit files
         # --------------------------------------------------------
-        summary_file = (
-            output_folder /
-            f"audit_summary_{region}.csv"
-        )
+        summary_file = output_folder / f"audit_summary_{region}.csv"
+        gap_file = output_folder / f"gap_details_{region}.csv"
 
-        gap_file = (
-            output_folder /
-            f"gap_details_{region}.csv"
-        )
-
-        summary_df.to_csv(
-            summary_file,
-            index=False
-        )
-
-        gap_details_df.to_csv(
-            gap_file,
-            index=False
-        )
+        summary_df.to_csv(summary_file, index=False)
+        gap_details_df.to_csv(gap_file, index=False)
 
         # --------------------------------------------------------
-        # Print same style of summary messages as original
+        # Print summary messages
         # --------------------------------------------------------
         print(f"Audited {len(summary_df)} {region} monitors.")
-
         if not summary_df.empty:
             print(
                 f"  - {(summary_df['missing_pct'] > 10).sum()} "
                 f"monitors have >10% missing rows"
             )
-
             print(
                 f"  - {(summary_df['duplicate_count'] > 0).sum()} "
                 f"monitors have duplicate rows"
             )
-
             print(
                 f"  - {(summary_df['n_gaps'] > 0).sum()} "
                 f"monitors have at least one gap"
@@ -855,20 +811,9 @@ def audit_monitor_completeness(
     # Run the audit for each region
     # ============================================================
 
-    summary_north, gaps_north = audit_folder(
-        input_folder_north,
-        "north"
-    )
-
-    summary_central, gaps_central = audit_folder(
-        input_folder_central,
-        "central"
-    )
-
-    summary_south, gaps_south = audit_folder(
-        input_folder_south,
-        "south"
-    )
+    summary_north, gaps_north = audit_folder(input_folder_north, "north")
+    summary_central, gaps_central = audit_folder(input_folder_central, "central")
+    summary_south, gaps_south = audit_folder(input_folder_south, "south")
 
     # ============================================================
     # Return all six DataFrames
@@ -891,167 +836,6 @@ def audit_monitor_completeness(
 
 
 
- 
-# def audit_monitor_completeness(
-#     input_folder,
-#     output_folder=None,
-#     timestamp_column="datetime",
-#     min_gap_periods=1
-# ):
-#     """
-#     Build a structured completeness audit across every per-monitor CSV in
-#     `input_folder` (i.e. the output of combine_monthly_files).
- 
-#     For each monitor file, this computes:
-#       - measure_type
-#       - inferred sampling frequency
-#       - expected vs actual row counts, and missing/extra %
-#       - duplicate row count
-#       - number of gaps and the longest gap duration
- 
-#     Also writes a long-format gap detail table (one row per gap, per
-#     monitor) alongside the summary, so individual missing periods can be
-#     inspected directly.
- 
-#     Parameters
-#     ----------
-#     input_folder : folder containing one CSV per monitor.
-#     output_folder : where to write audit_summary.csv and gap_details.csv.
-#         Defaults to input_folder if not given.
-#     timestamp_column : name of the datetime column.
-#     min_gap_periods : passed through to detect_gaps().
- 
-#     Returns
-#     -------
-#     (summary_df, gap_details_df)
-#     """
-#     input_folder = Path(input_folder)
-#     output_folder = Path(output_folder) if output_folder else input_folder
-#     output_folder.mkdir(parents=True, exist_ok=True)
- 
-#     summary_rows = []
-#     gap_detail_rows = []
- 
-#     for file in sorted(input_folder.glob("*.csv")):
-#         monitor_ref = file.stem
- 
-#         try:
-#             df = pd.read_csv(file, low_memory=False)
-#         except Exception as e:
-#             print(f"Warning: Could not read {file.name}: {e}")
-#             continue
- 
-#         if timestamp_column not in df.columns:
-#             print(f"Warning: {file.name} has no '{timestamp_column}' column, skipping")
-#             continue
- 
-#         df[timestamp_column] = pd.to_datetime(df[timestamp_column], errors="coerce")
-#         df = df.dropna(subset=[timestamp_column])
- 
-#         if df.empty:
-#             print(f"Warning: {file.name} has no valid timestamps, skipping")
-#             continue
- 
-#         measure_type = (
-#             df["measure_type"].mode().iloc[0]
-#             if "measure_type" in df.columns and not df["measure_type"].mode().empty
-#             else None
-#         )
- 
-#         freq = infer_expected_frequency(df, timestamp_column)
- 
-#         expected_index = pd.date_range(
-#             start=df[timestamp_column].min(),
-#             end=df[timestamp_column].max(),
-#             freq=freq
-#         )
-
-#         period_start = pd.Timestamp("2025-02-01 00:00:00")
-#         period_end = pd.Timestamp("2026-03-01 00:00:00")
-    
-#         expected_index_12_months = pd.date_range(
-#             start=period_start,
-#             end=period_end,
-#             freq=freq,
-#             inclusive="left"
-#         )
-    
-#         df_12_months = df[
-#             (df[timestamp_column] >= period_start) &
-#             (df[timestamp_column] < period_end)
-#         ]
-    
-#         expected_rows = len(expected_index)
-#         expected_rows_12_months = len(expected_index_12_months)
-#         actual_rows = df[timestamp_column].nunique()
-#         actual_rows_12_months = df_12_months[timestamp_column].nunique()
- 
-#         missing_rows = max(expected_rows - actual_rows, 0)
-#         missing_rows_12_months = max(expected_rows_12_months - actual_rows_12_months, 0)
-#         extra_rows = max(actual_rows - expected_rows, 0)
-#         missing_pct = (missing_rows / expected_rows * 100) if expected_rows else 0
-#         missing_pct_12_months = (missing_rows_12_months / expected_rows_12_months * 100 if expected_rows_12_months else 0)
-#         extra_pct = (extra_rows / expected_rows * 100) if expected_rows else 0
-#         extra_rows_12_months = max(actual_rows_12_months - expected_rows_12_months, 0)
-        
-#         extra_pct_12_months = (extra_rows_12_months / expected_rows_12_months * 100 if expected_rows_12_months else 0)
-        
-#         duplicate_count = int(df.duplicated().sum())
- 
-#         gaps = detect_gaps(
-#             df,
-#             timestamp_column=timestamp_column,
-#             freq=freq,
-#             min_gap_periods=min_gap_periods
-#         )
- 
-#         for _, gap in gaps.iterrows():
-#             gap_detail_rows.append({
-#                 "monitor_ref": monitor_ref,
-#                 "measure_type": measure_type,
-#                 **gap.to_dict()
-#             })
- 
-#         summary_rows.append({
-#             "monitor_ref": monitor_ref,
-#             "measure_type": measure_type,
-#             "inferred_freq": freq,
-#             "date_range_start": df[timestamp_column].min(),
-#             "date_range_end": df[timestamp_column].max(),
-#             "expected_rows": expected_rows,
-#             "expected_rows_12_months": expected_rows_12_months,
-#             "actual_rows": actual_rows,
-#             "actual_rows_12_months": actual_rows_12_months,
-#             "missing_rows": missing_rows,
-#             "missing_rows_12_months": missing_rows_12_months,
-#             "missing_pct": round(missing_pct, 2),
-#             "missing_pct_12_months": round(missing_pct_12_months, 2),
-#             "extra_rows": extra_rows,
-#             "extra_rows_12_months": extra_rows_12_months,
-#             "extra_pct": round(extra_pct, 2),
-#             "extra_pct_12_months": round(extra_pct_12_months, 2),
-#             "duplicate_count": duplicate_count,
-#             "n_gaps": len(gaps),
-#             "longest_gap": gaps["duration"].max() if not gaps.empty else pd.Timedelta(0),
-#         })
-    
- 
-#     summary_df = pd.DataFrame(summary_rows).sort_values("missing_pct", ascending=False)
-#     gap_details_df = pd.DataFrame(gap_detail_rows)
- 
-#     summary_df.to_csv(output_folder / "audit_summary.csv", index=False)
-#     gap_details_df.to_csv(output_folder / "gap_details.csv", index=False)
- 
-#     print(f"Audited {len(summary_df)} monitors.")
-#     print(f"  - {(summary_df['missing_pct'] > 10).sum()} monitors have >10% missing rows")
-#     print(f"  - {(summary_df['duplicate_count'] > 0).sum()} monitors have duplicate rows")
-#     print(f"  - {(summary_df['n_gaps'] > 0).sum()} monitors have at least one gap")
-#     print(f"Written: {output_folder / 'audit_summary.csv'}")
-#     print(f"Written: {output_folder / 'gap_details.csv'}")
- 
-#     return summary_df, gap_details_df
-
-
 # ---------------------------------------------------------------------------
 # Abnormal value detection
 # ---------------------------------------------------------------------------
@@ -1065,11 +849,8 @@ physical_limits = {
     "PPV": (0, 25),
 }
 
-
-
 from pathlib import Path
 import pandas as pd
-
 
 def audit_abnormal_values(
     input_folder_north,
@@ -1126,210 +907,138 @@ def audit_abnormal_values(
         summary_rows = []
         all_flagged = []
 
-        for file in sorted(input_folder.glob("*.csv")):
+        # ----------------------------------------------------
+        # Loop over each measure‑type subfolder
+        # ----------------------------------------------------
+        for measure_type in ["air_quality", "noise", "vibration"]:
+            measure_folder = input_folder / measure_type
 
-            monitor = file.stem
-
-            try:
-                df = pd.read_csv(
-                    file,
-                    low_memory=False
-                )
-
-            except Exception as e:
-                print(
-                    f"Skipping {file.name}: {e}"
-                )
-                continue
-
-            # Must have a datetime column
-            if "datetime" not in df.columns:
-                continue
-
-            df["datetime"] = pd.to_datetime(
-                df["datetime"],
-                errors="coerce"
-            )
-
-            df = df.dropna(
-                subset=["datetime"]
-            )
-
-            if df.empty:
+            if not measure_folder.exists():
+                print(f"Warning: {measure_folder} does not exist, skipping")
                 continue
 
             # ----------------------------------------------------
-            # Which columns to check?
-            # Only columns in physical_limits that actually exist
-            # and are numeric
+            # Process each CSV in that subfolder
             # ----------------------------------------------------
-            check_cols = [
-                c
-                for c in df.columns
-                if (
-                    c in physical_limits
-                    and pd.api.types.is_numeric_dtype(df[c])
-                )
-            ]
+            for file in sorted(measure_folder.glob("*.csv")):
+                monitor = file.stem
 
-            if not check_cols:
-                continue
-
-            # ----------------------------------------------------
-            # 1) Physical outliers
-            # ----------------------------------------------------
-            phys_mask = pd.Series(
-                False,
-                index=df.index
-            )
-
-            for col in check_cols:
-
-                lower, upper = physical_limits[col]
-
-                phys_mask |= (
-                    (df[col] < lower) |
-                    (df[col] > upper)
-                )
-
-            # ----------------------------------------------------
-            # 2) Statistical outliers (IQR)
-            # ----------------------------------------------------
-            stat_mask = pd.Series(
-                False,
-                index=df.index
-            )
-
-            for col in check_cols:
-
-                series = df[col].dropna()
-
-                if len(series) < 4:
+                try:
+                    df = pd.read_csv(file, low_memory=False)
+                except Exception as e:
+                    print(f"Skipping {file.name}: {e}")
                     continue
 
-                q1 = series.quantile(0.25)
-                q3 = series.quantile(0.75)
-
-                iqr = q3 - q1
-
-                if iqr == 0:
+                # Must have a datetime column
+                if "datetime" not in df.columns:
                     continue
 
-                lower = q1 - 1.5 * iqr
-                upper = q3 + 1.5 * iqr
+                df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
+                df = df.dropna(subset=["datetime"])
 
-                stat_mask |= (
-                    (df[col] < lower) |
-                    (df[col] > upper)
-                )
+                if df.empty:
+                    continue
 
-            # ----------------------------------------------------
-            # Combine flags
-            # ----------------------------------------------------
-            any_flag = phys_mask | stat_mask
+                # ----------------------------------------------------
+                # Which columns to check?
+                # Only columns in physical_limits that actually exist
+                # and are numeric
+                # ----------------------------------------------------
+                check_cols = [
+                    c
+                    for c in df.columns
+                    if (c in physical_limits and pd.api.types.is_numeric_dtype(df[c]))
+                ]
 
-            n_phys = phys_mask.sum()
-            n_stat = stat_mask.sum()
+                if not check_cols:
+                    continue
 
-            summary_rows.append({
-                "monitor_ref": monitor,
-                "rows": len(df),
-                "physical_outliers": n_phys,
-                "statistical_outliers": n_stat,
-                "total_flagged": any_flag.sum(),
-                "flag_percent": round(
-                    any_flag.sum() /
-                    len(df) * 100,
-                    2
-                )
-            })
+                # ----------------------------------------------------
+                # 1) Physical outliers
+                # ----------------------------------------------------
+                phys_mask = pd.Series(False, index=df.index)
 
-            # ----------------------------------------------------
-            # Save details for this monitor
-            # ----------------------------------------------------
-            if any_flag.sum() > 0:
+                for col in check_cols:
+                    lower, upper = physical_limits[col]
+                    phys_mask |= ((df[col] < lower) | (df[col] > upper))
 
-                flagged = df[any_flag].copy()
+                # ----------------------------------------------------
+                # 2) Statistical outliers (IQR)
+                # ----------------------------------------------------
+                stat_mask = pd.Series(False, index=df.index)
 
-                flagged["monitor_ref"] = monitor
+                for col in check_cols:
+                    series = df[col].dropna()
+                    if len(series) < 4:
+                        continue
 
-                flagged["flag_physical"] = (
-                    phys_mask[any_flag]
-                )
+                    q1 = series.quantile(0.25)
+                    q3 = series.quantile(0.75)
+                    iqr = q3 - q1
+                    if iqr == 0:
+                        continue
 
-                flagged["flag_statistical"] = (
-                    stat_mask[any_flag]
-                )
+                    lower = q1 - 1.5 * iqr
+                    upper = q3 + 1.5 * iqr
+                    stat_mask |= ((df[col] < lower) | (df[col] > upper))
 
-                all_flagged.append(flagged)
+                # ----------------------------------------------------
+                # Combine flags
+                # ----------------------------------------------------
+                any_flag = phys_mask | stat_mask
+                n_phys = phys_mask.sum()
+                n_stat = stat_mask.sum()
+
+                summary_rows.append({
+                    "monitor_ref": monitor,
+                    "measure_type": measure_type,  # added for clarity
+                    "rows": len(df),
+                    "physical_outliers": n_phys,
+                    "statistical_outliers": n_stat,
+                    "total_flagged": any_flag.sum(),
+                    "flag_percent": round(any_flag.sum() / len(df) * 100, 2)
+                })
+
+                # ----------------------------------------------------
+                # Save details for this monitor
+                # ----------------------------------------------------
+                if any_flag.sum() > 0:
+                    flagged = df[any_flag].copy()
+                    flagged["monitor_ref"] = monitor
+                    flagged["measure_type"] = measure_type
+                    flagged["flag_physical"] = phys_mask[any_flag]
+                    flagged["flag_statistical"] = stat_mask[any_flag]
+                    all_flagged.append(flagged)
 
         # --------------------------------------------------------
         # Create summary DataFrame
         # --------------------------------------------------------
-        summary_df = pd.DataFrame(
-            summary_rows
-        )
+        summary_df = pd.DataFrame(summary_rows)
 
         if not summary_df.empty:
-            summary_df = summary_df.sort_values(
-                "flag_percent",
-                ascending=False
-            )
+            summary_df = summary_df.sort_values("flag_percent", ascending=False)
 
         # --------------------------------------------------------
         # Write summary
         # --------------------------------------------------------
-        summary_file = (
-            output_folder /
-            f"abnormal_summary_{region}.csv"
-        )
-
-        summary_df.to_csv(
-            summary_file,
-            index=False
-        )
+        summary_file = output_folder / f"abnormal_summary_{region}.csv"
+        summary_df.to_csv(summary_file, index=False)
 
         # --------------------------------------------------------
         # Write details
         # --------------------------------------------------------
-        detail_file = (
-            output_folder /
-            f"abnormal_details_{region}.csv"
-        )
+        detail_file = output_folder / f"abnormal_details_{region}.csv"
 
         if all_flagged:
-
-            detail_df = pd.concat(
-                all_flagged,
-                ignore_index=True
-            )
-
-            detail_df.to_csv(
-                detail_file,
-                index=False
-            )
-
-            print(
-                f"Flagged {len(detail_df)} rows across "
-                f"{len(summary_df)} {region} monitors."
-            )
-
+            detail_df = pd.concat(all_flagged, ignore_index=True)
+            detail_df.to_csv(detail_file, index=False)
+            print(f"Flagged {len(detail_df)} rows across {len(summary_df)} {region} monitors.")
         else:
+            # Write an empty CSV so that the expected output file always exists
+            pd.DataFrame().to_csv(detail_file, index=False)
+            print(f"No abnormal values found in {region}.")
 
-            # Write an empty CSV so that the expected output
-            # file always exists
-            pd.DataFrame().to_csv(
-                detail_file,
-                index=False
-            )
-
-            print(
-                f"No abnormal values found in {region}."
-            )
-
-        print(
-            f"Output in: {output_folder}"
-        )
+        print(f"Output in: {output_folder}")
 
         return summary_df
 
@@ -1337,20 +1046,9 @@ def audit_abnormal_values(
     # Run audit for each region
     # ============================================================
 
-    summary_north = audit_folder(
-        input_folder_north,
-        "north"
-    )
-
-    summary_central = audit_folder(
-        input_folder_central,
-        "central"
-    )
-
-    summary_south = audit_folder(
-        input_folder_south,
-        "south"
-    )
+    summary_north = audit_folder(input_folder_north, "north")
+    summary_central = audit_folder(input_folder_central, "central")
+    summary_south = audit_folder(input_folder_south, "south")
 
     # ============================================================
     # Return the three summary DataFrames
