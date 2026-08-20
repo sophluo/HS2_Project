@@ -313,12 +313,12 @@ def combine_monthly_files(
         output_path_central,
         output_path_south
     ]:
-        for existing_file in folder.glob("*.csv"):
+        for existing_file in folder.rglob("*.csv"):
             existing_file.unlink()
             print(f"Cleared: {existing_file.name}")
 
     # Loop through all CSV files in source folder
-    for csv_file in Path(source_folder).rglob("*.csv"):
+    for csv_file in Path(source_folder).glob("*.csv"):
 
         # Extract monitor ref (part after last underscore)
         name_without_ext = csv_file.stem
