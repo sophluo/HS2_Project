@@ -846,7 +846,9 @@ physical_limits = {
     "noise_l90": (0, 120),
     "noise_lmin": (0, 120),
     "noise_l10": (0, 130),
-    "PPV": (0, 25),
+    "ppv_x": (0, 50),
+    "ppv_y": (0, 50),
+    "ppv_z": (0, 50),
 }
 
 from pathlib import Path
