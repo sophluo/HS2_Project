@@ -116,13 +116,15 @@ def read_table_from_sheet(excel_file, sheet_name):
         "timestamp", "datetime", "date", "time",
         "pm10", "pm2.5", "particles",
         "noise", "vibration",
-        "ug/m3", "µg/m³", "db", "frequency"
+        "ug/m3", "µg/m³", "db", "frequency",
+        "monitor", "location"
     ]
 
     # Metadata markers that often appear in annotation rows at the top
     metadata_markers = [
         "monitor ref", "location", "updated", "modified",
-        "created", "prepared by", "sheet", "version"
+        "created", "prepared by", "sheet", "version", "metadata",
+        "waiting"
     ]
 
     header_row = None
@@ -147,7 +149,7 @@ def read_table_from_sheet(excel_file, sheet_name):
         total_score = data_score - meta_penalty + time_bonus
 
         # If the score is high enough, we are confident this is the header
-        if total_score >= 3:
+        if total_score >= 2:
             header_row = i
             break
 
@@ -274,6 +276,8 @@ import pandas as pd
 import os
 
 
+
+
 def combine_monthly_files(
     source_folder,
     output_folder_north,
@@ -314,7 +318,7 @@ def combine_monthly_files(
             print(f"Cleared: {existing_file.name}")
 
     # Loop through all CSV files in source folder
-    for csv_file in Path(source_folder).glob("*.csv"):
+    for csv_file in Path(source_folder).rglob("*.csv"):
 
         # Extract monitor ref (part after last underscore)
         name_without_ext = csv_file.stem
@@ -325,37 +329,69 @@ def combine_monthly_files(
 
         # Read the current CSV file
         df = pd.read_csv(csv_file)
+
+        # ---- Guards ----
+        if df.empty:
+            print(f"WARNING: {csv_file.name} is empty, skipping.")
+            continue
+
+        if "measure_type" not in df.columns:
+            print(f"WARNING: {csv_file.name} has no 'measure_type' column, skipping.")
+            continue
+
+        measure_type = df["measure_type"].iloc[0]
+        if measure_type not in ["air_quality", "noise", "vibration"]:
+            print(f"WARNING: {csv_file.name} has invalid measure_type '{measure_type}', skipping.")
+            continue
+
         df["source_file"] = csv_file.stem
 
-        # Determine the correct output folder from the source filename
-        source_name = csv_file.stem.lower()
-        measure_type = df["measure_type"].iloc[0]
-        
-        if "north" in source_name:
-            output_folder = output_path_north / measure_type
-        
-        elif "central" in source_name:
-            output_folder = output_path_central / measure_type
-        
-        elif "south" in source_name:
-            output_folder = output_path_south / measure_type
-        
+        # ---- Region extraction (case‑insensitive) ----
+        stem_lower = csv_file.stem.lower()
+
+        # Explicitly check for "area[ _]region" at the start (case‑insensitive)
+        if stem_lower.startswith(("area north", "area_north")):
+            region = "north"
+        elif stem_lower.startswith(("area central", "area_central")):
+            region = "central"
+        elif stem_lower.startswith(("area south", "area_south")):
+            region = "south"
         else:
-            print(
-                f"WARNING: Could not determine region for "
-                f"{csv_file.name}. Skipping."
-            )
+            # Fallback: scan the whole name (priority: central → south → north)
+            if "central" in stem_lower:
+                region = "central"
+            elif "south" in stem_lower:
+                region = "south"
+            elif "north" in stem_lower:
+                region = "north"
+            else:
+                region = None
+
+        if region is None:
+            print(f"WARNING: Could not determine region for {csv_file.name}. Skipping.")
             continue
+
+
         
-        # Create the folder if it doesn't already exist
+        # ---- Map region to output folder ----
+        if region == "north":
+            output_folder = output_path_north / measure_type
+        elif region == "central":
+            output_folder = output_path_central / measure_type
+        elif region == "south":
+            output_folder = output_path_south / measure_type
+        else:
+            # Should never happen
+            print(f"WARNING: Unknown region '{region}' for {csv_file.name}. Skipping.")
+            continue
+
+        # Create the measure‑type subfolder if it doesn't exist
         output_folder.mkdir(parents=True, exist_ok=True)
-        
-        # Create the full output file path
+
+        # Full output path for this monitor's file
         output_path = output_folder / output_filename
-        
 
-
-        # Append to existing file or create a new file
+        # ---- Append to existing or create new ----
         if output_path.exists():
 
             existing_columns = pd.read_csv(
@@ -379,30 +415,27 @@ def combine_monthly_files(
                 index=False
             )
 
-        # Check measure_type values
+        # Check measure_type values (additional sanity check)
         if "measure_type" in df.columns:
-
             invalid_measure_types = ~df["measure_type"].isin(
                 ["air_quality", "noise", "vibration"]
             )
-
             if invalid_measure_types.any():
                 print(
                     f"WARNING: {csv_file.name} contains "
                     f"{invalid_measure_types.sum()} invalid measure_type values"
                 )
 
-    # Sort files in all three output folders
+    # ---- Sort all output files by datetime ----
     for folder in [
         output_path_north,
         output_path_central,
         output_path_south
     ]:
 
-        for csv_file in folder.glob("*.csv"):
+        for csv_file in folder.rglob("*.csv"):
 
             try:
-                # Read the CSV file
                 df = pd.read_csv(csv_file)
 
                 if date_column not in df.columns:
@@ -423,14 +456,11 @@ def combine_monthly_files(
                 # Write back to file
                 df.to_csv(csv_file, index=False)
 
-                print(
-                    f"✓ Sorted {csv_file.name} by {date_column}"
-                )
+                print(f"✓ Sorted {csv_file.name} by {date_column}")
 
             except Exception as e:
-                print(
-                    f"✗ Error sorting {csv_file.name}: {str(e)}"
-                )
+                print(f"✗ Error sorting {csv_file.name}: {str(e)}")
+
 
 
 # Gap detection and per-monitor completeness auditing
@@ -608,7 +638,7 @@ def audit_monitor_completeness(
                 monitor_ref = file.stem
 
                 try:
-                    df = pd.read_csv(file)
+                    df = pd.read_csv(file, low_memory=False)
                 except Exception as e:
                     print(f"Warning: Could not read {file.name}: {e}")
                     continue
