@@ -748,7 +748,7 @@ def audit_monitor_completeness(
 
                 # Detect gaps
                 gaps = detect_gaps(
-                    df,
+                    df_12_months,
                     timestamp_column=timestamp_column,
                     freq=freq,
                     min_gap_periods=min_gap_periods
