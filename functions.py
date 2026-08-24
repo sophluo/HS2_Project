@@ -356,6 +356,8 @@ def combine_monthly_files(
             region = "central"
         elif stem_lower.startswith(("area south", "area_south")):
             region = "south"
+        elif "ealing" in stem_lower or "camden" in stem_lower:
+            region = "south"
         else:
             # Fallback: scan the whole name (priority: central → south → north)
             if "central" in stem_lower:
