@@ -1,6 +1,7 @@
 from pathlib import Path
 import pandas as pd
 import re 
+import numpy as np
 
 # Dictionary used to rename and standardise columns
 column_mapping = {
@@ -51,6 +52,13 @@ column_mapping = {
         "PPV (z-Axis)",
         "PPV (Z)"
     ]
+}
+
+# Columns that define a "complete" measurement for each type
+measurement_columns = {
+    "air_quality": ["pm10_ug_m3"],
+    "noise": ["noise_leq", "noise_lmax", "noise_l90", "noise_lmin", "noise_l10"],
+    "vibration": ["ppv_x", "ppv_y", "ppv_z", "ppv_resultant"]
 }
 
 # Dictionary used to assign the measurement type based on keywords in the filename
@@ -254,6 +262,23 @@ def extract_excel_to_csv(
         measure_type = "unknown"
         print(f"Warning: Could not classify {sheet_name} in {input_file.name} – columns: {list(df.columns)}")
     df["measure_type"] = measure_type
+
+
+    # Compute resultant PPV for vibration data
+    if measure_type == "vibration":
+        axes = ["ppv_x", "ppv_y", "ppv_z"]
+        if all(col in df.columns for col in axes):
+            # Ensure numeric (coerce errors to NaN)
+            for col in axes:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+            # Compute resultant per row (time‑history vector sum)
+            df["ppv_resultant"] = np.sqrt(
+                df["ppv_x"]**2 + df["ppv_y"]**2 + df["ppv_z"]**2
+            )
+        else:
+            print(f"Warning: Vibration data missing one or more axes in {sheet_name}")
+    
+    
 
     # Remove duplicates
     before = len(df)
@@ -591,10 +616,8 @@ def audit_monitor_completeness(
     Writes:
         audit_summary_north.csv
         gap_details_north.csv
-
         audit_summary_central.csv
         gap_details_central.csv
-
         audit_summary_south.csv
         gap_details_south.csv
 
@@ -676,6 +699,25 @@ def audit_monitor_completeness(
                     else None
                 )
 
+                # ----- NEW: data-presence check -----
+                # Identify columns that represent the actual measurement
+                relevant_cols = measurement_columns.get(measure_type, [])
+                # Keep only those that exist in the DataFrame
+                relevant_cols = [c for c in relevant_cols if c in df.columns]
+
+                # For each row, mark whether it has at least one non-null measurement
+                if relevant_cols:
+                    # Convert to numeric (coerce errors) to avoid issues with non-numeric strings
+                    for col in relevant_cols:
+                        df[col] = pd.to_numeric(df[col], errors='coerce')
+                    has_data = df[relevant_cols].notna().any(axis=1)
+                else:
+                    # If no relevant columns exist, treat as no data
+                    has_data = pd.Series(False, index=df.index)
+
+                df['_has_data'] = has_data
+                # ----------------------------------
+
                 # Infer expected sampling frequency
                 freq = infer_expected_frequency(
                     df,
@@ -714,6 +756,13 @@ def audit_monitor_completeness(
                     df_12_months[timestamp_column].nunique()
                 )
 
+                # ----- NEW: counts of rows with data -----
+                actual_rows_with_data = df[df['_has_data']][timestamp_column].nunique()
+                actual_rows_with_data_12_months = (
+                    df_12_months[df_12_months['_has_data']][timestamp_column].nunique()
+                )
+                # ----------------------------------------
+
                 missing_rows = max(expected_rows - actual_rows, 0)
                 missing_rows_12_months = max(
                     expected_rows_12_months - actual_rows_12_months, 0
@@ -748,7 +797,29 @@ def audit_monitor_completeness(
 
                 duplicate_count = int(df.duplicated().sum())
 
-                # Detect gaps
+                # ----- NEW: missing data due to empty measurements -----
+                # # missing_data_rows = timestamps that exist but have no data
+                # missing_data_rows = actual_rows - actual_rows_with_data
+                # missing_data_rows_12_months = actual_rows_12_months - actual_rows_with_data_12_months
+
+                # missing_rows_data = expected timestamps missing entirely OR present but empty
+                missing_rows_data = max(expected_rows - actual_rows_with_data, 0)
+                missing_rows_data_12_months = max(expected_rows_12_months - actual_rows_with_data_12_months, 0)
+
+                missing_data_pct = (
+                    missing_rows_data / expected_rows * 100
+                    if expected_rows
+                    else 0
+                )
+                missing_data_pct_12_months = (
+                    missing_rows_data_12_months / expected_rows_12_months * 100
+                    if expected_rows_12_months
+                    else 0
+                )
+
+                # ------------------------------------------------
+
+                # Detect gaps (still based on timestamps, not data)
                 gaps = detect_gaps(
                     df_12_months,
                     timestamp_column=timestamp_column,
@@ -775,6 +846,16 @@ def audit_monitor_completeness(
                     "expected_rows_12_months": expected_rows_12_months,
                     "actual_rows": actual_rows,
                     "actual_rows_12_months": actual_rows_12_months,
+                    # --- new fields ---
+                    "actual_rows_with_data": actual_rows_with_data,
+                    "actual_rows_with_data_12_months": actual_rows_with_data_12_months,
+                    "missing_rows_data": missing_rows_data,
+                    "missing_rows_data_12_months": missing_rows_data_12_months,
+                    "missing_data_pct": round(missing_data_pct, 2),
+                    "missing_data_pct_12_months": round(missing_data_pct_12_months, 2),
+                    # "missing_data_rows": missing_data_rows,
+                    # "missing_data_rows_12_months": missing_data_rows_12_months,
+                    # keep old ones for compatibility
                     "missing_rows": missing_rows,
                     "missing_rows_12_months": missing_rows_12_months,
                     "missing_pct": round(missing_pct, 2),
@@ -799,7 +880,7 @@ def audit_monitor_completeness(
 
         if not summary_df.empty:
             summary_df = summary_df.sort_values(
-                "missing_pct",
+                "missing_data_pct",   # now sort by data‑missing percentage
                 ascending=False
             )
 
@@ -819,9 +900,10 @@ def audit_monitor_completeness(
         # --------------------------------------------------------
         print(f"Audited {len(summary_df)} {region} monitors.")
         if not summary_df.empty:
+            # Use the new data-completeness metric
             print(
-                f"  - {(summary_df['missing_pct'] > 10).sum()} "
-                f"monitors have >10% missing rows"
+                f"  - {(summary_df['missing_data_pct'] > 10).sum()} "
+                f"monitors have >10% missing data (rows with no measurements)"
             )
             print(
                 f"  - {(summary_df['duplicate_count'] > 0).sum()} "
@@ -868,19 +950,22 @@ def audit_monitor_completeness(
 
 
 
+
+
 # ---------------------------------------------------------------------------
 # Abnormal value detection
 # ---------------------------------------------------------------------------
 physical_limits = {
-    "pm10_ug_m3": (0, 2000),
-    "noise_leq": (0, 120),
-    "noise_lmax": (0, 140),
-    "noise_l90": (0, 120),
-    "noise_lmin": (0, 120),
+    "pm10_ug_m3": (0, 60),
+    "noise_leq": (0, 90),
+    "noise_lmax": (0, 100),
+    "noise_l90": (0, 100),
+    "noise_lmin": (0, 80),
     "noise_l10": (0, 130),
-    "ppv_x": (0, 50),
-    "ppv_y": (0, 50),
-    "ppv_z": (0, 50),
+    "ppv_x": (0, 1),
+    "ppv_y": (0, 1),
+    "ppv_z": (0, 1),
+    "ppv_resultant": (0, 1)
 }
 
 from pathlib import Path
