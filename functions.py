@@ -56,9 +56,9 @@ column_mapping = {
 
 # Columns that define a "complete" measurement for each type
 measurement_columns = {
-    "air_quality": ["pm10_ug_m3"],
-    "noise": ["noise_leq", "noise_lmax", "noise_l90", "noise_lmin", "noise_l10"],
-    "vibration": ["ppv_x", "ppv_y", "ppv_z", "ppv_resultant"]
+    "air_quality": ["pm10_ug_m3", "measure_type"],
+    "noise": ["noise_leq", "noise_lmax", "noise_l90", "noise_lmin", "noise_l10", "measure_type"],
+    "vibration": ["ppv_x", "ppv_y", "ppv_z", "ppv_resultant", "measure_type"]
 }
 
 # Dictionary used to assign the measurement type based on keywords in the filename
@@ -176,19 +176,34 @@ def read_table_from_sheet(excel_file, sheet_name):
     df["monitor_ref"] = sheet_name
     return df
 
+###
+
 
 def standardise_columns(df):
     """
     Rename columns into a consistent format.
+    First, try to find a datetime column by its name (e.g., 'Date/Time', 'Timestamp'),
+    then fall back to value-based detection using is_datetime_column.
+    Finally, rename measurement columns using the column_mapping.
     """
     rename_dict = {}
 
-    # First pass - detect and rename datetime columns by format pattern
+    # 1. Try to find a datetime column by its name
+    datetime_keywords = ["datetime", "timestamp", "date/time"]
     for col in df.columns:
-        if is_datetime_column(df[col]):
+        col_lower = str(col).strip().lower()
+        if any(kw in col_lower for kw in datetime_keywords):
             rename_dict[col] = "datetime"
-            break  # Only rename the first detected datetime column
+            break  # take the first column that matches
 
+    # 2. If not found by name, use the value-based detection
+    if "datetime" not in rename_dict.values():
+        for col in df.columns:
+            if is_datetime_column(df[col]):
+                rename_dict[col] = "datetime"
+                break
+
+    # 3. Rename measurement columns using the mapping
     for standard_name, alternatives in column_mapping.items():
         alt_lower = [alt.lower() for alt in alternatives]
         for col in df.columns:
@@ -198,9 +213,11 @@ def standardise_columns(df):
             if any(alt in col_clean for alt in alt_lower):
                 rename_dict[col] = standard_name
 
-    # Rename columns using dictionary
+    # Apply renaming
     df = df.rename(columns=rename_dict)
     return df
+
+
 
 
 # Added a simple in-memory cache keyed by the ExcelFile object's identity,
@@ -255,6 +272,7 @@ def extract_excel_to_csv(
 
     df = standardise_columns(df)
 
+
     # Classify type from columns, not from metadata
     measure_type = classify_measure_type_from_columns(df)
     if measure_type is None:
@@ -262,6 +280,36 @@ def extract_excel_to_csv(
         measure_type = "unknown"
         print(f"Warning: Could not classify {sheet_name} in {input_file.name} – columns: {list(df.columns)}")
     df["measure_type"] = measure_type
+
+
+
+
+    # ---- NEW: Keep only datetime and relevant measurement columns ----
+    # 1. Ensure we have a datetime column
+    if "datetime" not in df.columns:
+        print(f"Warning: No datetime column found in {sheet_name}. Skipping.")
+        return None
+
+    # 2. Determine which measurement columns to keep for this type
+    keep_cols = ["datetime"]
+    if measure_type in measurement_columns:
+        # Add only those measurement columns that actually exist in the DataFrame
+        for col in measurement_columns[measure_type]:
+            if col in df.columns:
+                keep_cols.append(col)
+
+    # 3. Keep only those columns
+    df = df[keep_cols].copy()
+
+    # 4. Drop rows with missing datetime
+    df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
+    df = df.dropna(subset=["datetime"])
+
+    if df.empty:
+        print(f"Warning: No valid rows after dropping missing datetime in {sheet_name}.")
+        return None
+    
+    
 
 
     # Compute resultant PPV for vibration data
@@ -278,6 +326,7 @@ def extract_excel_to_csv(
         else:
             print(f"Warning: Vibration data missing one or more axes in {sheet_name}")
     
+
     
 
     # Remove duplicates
