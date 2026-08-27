@@ -524,6 +524,7 @@ def combine_monthly_files(
                 # Convert to datetime and sort
                 df[date_column] = pd.to_datetime(
                     df[date_column],
+                    format="mixed",
                     errors="coerce"
                 )
 
