@@ -527,6 +527,10 @@ def combine_monthly_files(
                     errors="coerce"
                 )
 
+                for col in physical_limits.keys():
+                    if col in df.columns:
+                        df[col] = pd.to_numeric(df[col], errors='coerce')
+
                 df = df.sort_values(by=date_column)
 
                 # Write back to file
