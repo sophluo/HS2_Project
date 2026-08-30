@@ -244,8 +244,6 @@ def classify_measure_type_from_columns(df):
     return None
 
 
-
-# <-- MODIFIED: extract_excel_to_csv now uses column‑based classification -->
 def extract_excel_to_csv(
     input_file,
     output_folder,
@@ -281,11 +279,7 @@ def extract_excel_to_csv(
         print(f"Warning: Could not classify {sheet_name} in {input_file.name} – columns: {list(df.columns)}")
     df["measure_type"] = measure_type
 
-
-
-
-    # ---- NEW: Keep only datetime and relevant measurement columns ----
-    # 1. Ensure we have a datetime column
+   # 1. Ensure we have a datetime column
     if "datetime" not in df.columns:
         print(f"Warning: No datetime column found in {sheet_name}. Skipping.")
         return None
@@ -309,9 +303,6 @@ def extract_excel_to_csv(
         print(f"Warning: No valid rows after dropping missing datetime in {sheet_name}.")
         return None
     
-    
-
-
     # Compute resultant PPV for vibration data
     if measure_type == "vibration":
         axes = ["ppv_x", "ppv_y", "ppv_z"]
@@ -326,9 +317,6 @@ def extract_excel_to_csv(
         else:
             print(f"Warning: Vibration data missing one or more axes in {sheet_name}")
     
-
-    
-
     # Remove duplicates
     before = len(df)
     duplicate_indexes = df[df.duplicated()].index
@@ -344,13 +332,9 @@ def extract_excel_to_csv(
     return output_file
 
 
-
 from pathlib import Path
 import pandas as pd
 import os
-
-
-
 
 def combine_monthly_files(
     source_folder,
