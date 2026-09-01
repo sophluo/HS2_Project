@@ -188,7 +188,7 @@ def standardise_columns(df):
     """
     rename_dict = {}
 
-    # 1. Try to find a datetime column by its name
+    # Try to find a datetime column by its name
     datetime_keywords = ["datetime", "timestamp", "date/time"]
     for col in df.columns:
         col_lower = str(col).strip().lower()
@@ -196,14 +196,14 @@ def standardise_columns(df):
             rename_dict[col] = "datetime"
             break  # take the first column that matches
 
-    # 2. If not found by name, use the value-based detection
+    # If not found by name, use the value-based detection
     if "datetime" not in rename_dict.values():
         for col in df.columns:
             if is_datetime_column(df[col]):
                 rename_dict[col] = "datetime"
                 break
 
-    # 3. Rename measurement columns using the mapping
+    # Rename measurement columns using the mapping
     for standard_name, alternatives in column_mapping.items():
         alt_lower = [alt.lower() for alt in alternatives]
         for col in df.columns:
@@ -224,7 +224,7 @@ def standardise_columns(df):
 # so metadata is only read once per workbook instead of once per sheet.
 _metadata_cache = {}
 
-# <-- NEW: Column‑based classification function -->
+# Column‑based classification function 
 def classify_measure_type_from_columns(df):
     """
     Examine the standardised column names to decide the type of measurement.
@@ -279,12 +279,12 @@ def extract_excel_to_csv(
         print(f"Warning: Could not classify {sheet_name} in {input_file.name} – columns: {list(df.columns)}")
     df["measure_type"] = measure_type
 
-   # 1. Ensure we have a datetime column
+   # Ensure we have a datetime column
     if "datetime" not in df.columns:
         print(f"Warning: No datetime column found in {sheet_name}. Skipping.")
         return None
 
-    # 2. Determine which measurement columns to keep for this type
+    # Determine which measurement columns to keep for this type
     keep_cols = ["datetime"]
     if measure_type in measurement_columns:
         # Add only those measurement columns that actually exist in the DataFrame
@@ -292,10 +292,10 @@ def extract_excel_to_csv(
             if col in df.columns:
                 keep_cols.append(col)
 
-    # 3. Keep only those columns
+    # Keep only those columns
     df = df[keep_cols].copy()
 
-    # 4. Drop rows with missing datetime
+    # Drop rows with missing datetime
     df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
     df = df.dropna(subset=["datetime"])
 
@@ -388,7 +388,7 @@ def combine_monthly_files(
         # Read the current CSV file
         df = pd.read_csv(csv_file)
 
-        # ---- Guards ----
+        # Guards
         if df.empty:
             print(f"WARNING: {csv_file.name} is empty, skipping.")
             continue
@@ -404,7 +404,7 @@ def combine_monthly_files(
 
         df["source_file"] = csv_file.stem
 
-        # ---- Region extraction (case‑insensitive) ----
+        # Region extraction (case‑insensitive) 
         stem_lower = csv_file.stem.lower()
 
         # Explicitly check for "area[ _]region" at the start (case‑insensitive)
@@ -430,10 +430,8 @@ def combine_monthly_files(
         if region is None:
             print(f"WARNING: Could not determine region for {csv_file.name}. Skipping.")
             continue
-
-
         
-        # ---- Map region to output folder ----
+        # Map region to output folder
         if region == "north":
             output_folder = output_path_north / measure_type
         elif region == "central":
@@ -451,7 +449,7 @@ def combine_monthly_files(
         # Full output path for this monitor's file
         output_path = output_folder / output_filename
 
-        # ---- Append to existing or create new ----
+        # Append to existing or create new
         if output_path.exists():
 
             existing_columns = pd.read_csv(
@@ -486,7 +484,7 @@ def combine_monthly_files(
                     f"{invalid_measure_types.sum()} invalid measure_type values"
                 )
 
-    # ---- Sort all output files by datetime ----
+    # Sort all output files by datetime
     for folder in [
         output_path_north,
         output_path_central,
@@ -678,18 +676,14 @@ def audit_monitor_completeness(
     output_folder = Path(output_folder)
     output_folder.mkdir(parents=True, exist_ok=True)
 
-    # ------------------------------------------------------------
     # Helper function to audit one regional folder
-    # ------------------------------------------------------------
     def audit_folder(input_folder, region):
         input_folder = Path(input_folder)
 
         summary_rows = []
         gap_detail_rows = []
 
-        # ----------------------------------------------------
         # Look for CSV files in each measure-type subfolder
-        # ----------------------------------------------------
         for measure_type_folder in ["air_quality", "noise", "vibration"]:
             measure_folder = input_folder / measure_type_folder
 
@@ -713,7 +707,7 @@ def audit_monitor_completeness(
                     )
                     continue
 
-                # ---- Process this monitor ----
+                # Process this monitor
                 df[timestamp_column] = pd.to_datetime(
                     df[timestamp_column],
                     errors="coerce"
@@ -737,8 +731,7 @@ def audit_monitor_completeness(
                     else None
                 )
 
-                # ----- NEW: data-presence check -----
-                # Identify columns that represent the actual measurement
+               # Identify columns that represent the actual measurement
                 relevant_cols = measurement_columns.get(measure_type, [])
                 # Keep only those that exist in the DataFrame
                 relevant_cols = [c for c in relevant_cols if c in df.columns]
@@ -754,8 +747,7 @@ def audit_monitor_completeness(
                     has_data = pd.Series(False, index=df.index)
 
                 df['_has_data'] = has_data
-                # ----------------------------------
-
+                
                 # Infer expected sampling frequency
                 freq = infer_expected_frequency(
                     df,
@@ -794,12 +786,11 @@ def audit_monitor_completeness(
                     df_12_months[timestamp_column].nunique()
                 )
 
-                # ----- NEW: counts of rows with data -----
+                # Counts of rows with data 
                 actual_rows_with_data = df[df['_has_data']][timestamp_column].nunique()
                 actual_rows_with_data_12_months = (
                     df_12_months[df_12_months['_has_data']][timestamp_column].nunique()
                 )
-                # ----------------------------------------
 
                 missing_rows = max(expected_rows - actual_rows, 0)
                 missing_rows_12_months = max(
@@ -835,7 +826,6 @@ def audit_monitor_completeness(
 
                 duplicate_count = int(df.duplicated().sum())
 
-                # ----- NEW: missing data due to empty measurements -----
                 # # missing_data_rows = timestamps that exist but have no data
                 # missing_data_rows = actual_rows - actual_rows_with_data
                 # missing_data_rows_12_months = actual_rows_12_months - actual_rows_with_data_12_months
@@ -855,9 +845,8 @@ def audit_monitor_completeness(
                     else 0
                 )
 
-                # ------------------------------------------------
 
-                # Detect gaps (still based on timestamps, not data)
+                # Detect gaps (based on timestamps, not data)
                 gaps = detect_gaps(
                     df_12_months,
                     timestamp_column=timestamp_column,
@@ -884,7 +873,7 @@ def audit_monitor_completeness(
                     "expected_rows_12_months": expected_rows_12_months,
                     "actual_rows": actual_rows,
                     "actual_rows_12_months": actual_rows_12_months,
-                    # --- new fields ---
+                    
                     "actual_rows_with_data": actual_rows_with_data,
                     "actual_rows_with_data_12_months": actual_rows_with_data_12_months,
                     "missing_rows_data": missing_rows_data,
@@ -911,9 +900,7 @@ def audit_monitor_completeness(
                     ),
                 })
 
-        # --------------------------------------------------------
-        # Create dataframes
-        # --------------------------------------------------------
+       # Create dataframes
         summary_df = pd.DataFrame(summary_rows)
 
         if not summary_df.empty:
@@ -924,18 +911,14 @@ def audit_monitor_completeness(
 
         gap_details_df = pd.DataFrame(gap_detail_rows)
 
-        # --------------------------------------------------------
         # Write regional audit files
-        # --------------------------------------------------------
         summary_file = output_folder / f"audit_summary_{region}.csv"
         gap_file = output_folder / f"gap_details_{region}.csv"
 
         summary_df.to_csv(summary_file, index=False)
         gap_details_df.to_csv(gap_file, index=False)
 
-        # --------------------------------------------------------
         # Print summary messages
-        # --------------------------------------------------------
         print(f"Audited {len(summary_df)} {region} monitors.")
         if not summary_df.empty:
             # Use the new data-completeness metric
@@ -988,11 +971,7 @@ def audit_monitor_completeness(
 
 
 
-
-
-# ---------------------------------------------------------------------------
 # Abnormal value detection
-# ---------------------------------------------------------------------------
 physical_limits = {
     "pm10_ug_m3": (0, 60),
     "noise_leq": (0, 90),
@@ -1054,9 +1033,7 @@ def audit_abnormal_values(
 
     output_folder.mkdir(parents=True, exist_ok=True)
 
-    # ------------------------------------------------------------
     # Helper function to audit one regional folder
-    # ------------------------------------------------------------
     def audit_folder(input_folder, region):
 
         input_folder = Path(input_folder)
@@ -1064,9 +1041,7 @@ def audit_abnormal_values(
         summary_rows = []
         all_flagged = []
 
-        # ----------------------------------------------------
         # Loop over each measure‑type subfolder
-        # ----------------------------------------------------
         for measure_type in ["air_quality", "noise", "vibration"]:
             measure_folder = input_folder / measure_type
 
@@ -1074,9 +1049,7 @@ def audit_abnormal_values(
                 print(f"Warning: {measure_folder} does not exist, skipping")
                 continue
 
-            # ----------------------------------------------------
             # Process each CSV in that subfolder
-            # ----------------------------------------------------
             for file in sorted(measure_folder.glob("*.csv")):
                 monitor = file.stem
 
@@ -1096,11 +1069,7 @@ def audit_abnormal_values(
                 if df.empty:
                     continue
 
-                # ----------------------------------------------------
-                # Which columns to check?
-                # Only columns in physical_limits that actually exist
-                # and are numeric
-                # ----------------------------------------------------
+                # Check columns in physical_limits that actually exist and are numeric
                 check_cols = [
                     c
                     for c in df.columns
@@ -1110,18 +1079,14 @@ def audit_abnormal_values(
                 if not check_cols:
                     continue
 
-                # ----------------------------------------------------
-                # 1) Physical outliers
-                # ----------------------------------------------------
+                # Physical outliers
                 phys_mask = pd.Series(False, index=df.index)
 
                 for col in check_cols:
                     lower, upper = physical_limits[col]
                     phys_mask |= ((df[col] < lower) | (df[col] > upper))
 
-                # ----------------------------------------------------
-                # 2) Statistical outliers (IQR)
-                # ----------------------------------------------------
+                # Statistical outliers (IQR)
                 stat_mask = pd.Series(False, index=df.index)
 
                 for col in check_cols:
@@ -1139,9 +1104,7 @@ def audit_abnormal_values(
                     upper = q3 + 1.5 * iqr
                     stat_mask |= ((df[col] < lower) | (df[col] > upper))
 
-                # ----------------------------------------------------
                 # Combine flags
-                # ----------------------------------------------------
                 any_flag = phys_mask | stat_mask
                 n_phys = phys_mask.sum()
                 n_stat = stat_mask.sum()
@@ -1156,9 +1119,7 @@ def audit_abnormal_values(
                     "flag_percent": round(any_flag.sum() / len(df) * 100, 2)
                 })
 
-                # ----------------------------------------------------
                 # Save details for this monitor
-                # ----------------------------------------------------
                 if any_flag.sum() > 0:
                     flagged = df[any_flag].copy()
                     flagged["monitor_ref"] = monitor
@@ -1167,23 +1128,16 @@ def audit_abnormal_values(
                     flagged["flag_statistical"] = stat_mask[any_flag]
                     all_flagged.append(flagged)
 
-        # --------------------------------------------------------
         # Create summary DataFrame
-        # --------------------------------------------------------
         summary_df = pd.DataFrame(summary_rows)
-
         if not summary_df.empty:
             summary_df = summary_df.sort_values("flag_percent", ascending=False)
 
-        # --------------------------------------------------------
         # Write summary
-        # --------------------------------------------------------
         summary_file = output_folder / f"abnormal_summary_{region}.csv"
         summary_df.to_csv(summary_file, index=False)
 
-        # --------------------------------------------------------
         # Write details
-        # --------------------------------------------------------
         detail_file = output_folder / f"abnormal_details_{region}.csv"
 
         if all_flagged:
