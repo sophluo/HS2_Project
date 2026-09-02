@@ -187,6 +187,7 @@ def standardise_columns(df):
     Finally, rename measurement columns using the column_mapping.
     """
     rename_dict = {}
+    used_standard_names = set()
 
     # Try to find a datetime column by its name
     datetime_keywords = ["datetime", "timestamp", "date/time"]
@@ -205,13 +206,17 @@ def standardise_columns(df):
 
     # Rename measurement columns using the mapping
     for standard_name, alternatives in column_mapping.items():
-        alt_lower = [alt.lower() for alt in alternatives]
-        for col in df.columns:
-            if col in rename_dict:
-                continue
-            col_clean = str(col).strip().lower()
-            if any(alt in col_clean for alt in alt_lower):
-                rename_dict[col] = standard_name
+            if standard_name in used_standard_names:
+                continue   # already assigned
+            for col in df.columns:
+                if col in rename_dict:
+                    continue
+                col_clean = str(col).strip().lower()
+                if any(alt in col_clean for alt in [a.lower() for a in alternatives]):
+                    rename_dict[col] = standard_name
+                    used_standard_names.add(standard_name)
+                    break   # only take the first match
+        
 
     # Apply renaming
     df = df.rename(columns=rename_dict)
@@ -269,6 +274,9 @@ def extract_excel_to_csv(
     )
 
     df = standardise_columns(df)
+
+    # Remove duplicate column names (e.g., from raw data with identical headers)
+    df = df.loc[:, ~df.columns.duplicated()]
 
 
     # Classify type from columns, not from metadata
