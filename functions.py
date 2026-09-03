@@ -305,6 +305,33 @@ def extract_excel_to_csv(
 
     # Drop rows with missing datetime
     df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
+
+
+
+    # --- New filtering logic ---
+    # Map month names to numbers
+    month_map = {
+        'january': 1, 'february': 2, 'march': 3, 'april': 4,
+        'may': 5, 'june': 6, 'july': 7, 'august': 8,
+        'september': 9, 'october': 10, 'november': 11, 'december': 12
+    }
+    
+    # Extract month from the filename (e.g., "Area Central Raw Data_February_2025_...")
+    match = re.search(r'[ _]([A-Za-z]+)[ _](\d{4})', input_file.stem.lower())
+    # Inside extract_excel_to_csv, replace the match line with:
+# match = re.search(r'[ _]([A-Za-z]+)[ _](\d{4})(?:[ _]|$)', input_file.stem)
+    if match:
+        month_name = match.group(1)
+        if month_name in month_map:
+            target_month = month_map[month_name]
+            # Filter rows where datetime belongs to that month
+            df = df[df['datetime'].dt.month == target_month]
+        else:
+            print(f"Warning: Unknown month '{month_name}' in filename {input_file.name}, skipping month filter.")
+    else:
+        print(f"Warning: Could not parse month from filename {input_file.name}, skipping month filter.")
+        
+    
     df = df.dropna(subset=["datetime"])
 
     if df.empty:
@@ -536,7 +563,7 @@ def combine_monthly_files(
 
 # Gap detection and per-monitor completeness auditing
  
-def infer_expected_frequency(df, timestamp_column="datetime", fallback_freq="h"):
+def infer_expected_frequency(df, timestamp_column="datetime", fallback_freq="1h"):
     """
     Infer the sampling interval of a monitor from its own data, rather than
     assuming every monitor is hourly. Uses the most common gap between
