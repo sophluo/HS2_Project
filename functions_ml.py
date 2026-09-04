@@ -2,6 +2,8 @@ import pandas as pd
 from sklearn.metrics import root_mean_squared_error
 from sklearn.metrics import r2_score
 import time
+from sklearn.model_selection import TimeSeriesSplit
+from sklearn.model_selection import cross_val_score
 
 def prepare_data(df):
     df["datetime"] = pd.to_datetime(df["datetime"])
@@ -61,7 +63,22 @@ def prepare_data(df):
 
     return df, X, y
 
-def evaluate_model(model_name, model, X_train, y_train, X_test, y_test):
+def evaluate_model(df, model_name, model, X, y):
+    # Define split dates (adjust as needed)
+    train_end = "2025-10-01"        # train up to 30 Sep 2025
+    cal_end   = "2025-12-01"        # calibration: Oct & Nov 2025
+    # evaluation: Dec 2025 & Jan 2026
+    
+    # Split indices
+    train_idx = df.index < train_end
+    # # cal_idx   = (df_air_quality.index >= train_end) & (df_air_quality.index < cal_end)
+    test_idx  = df.index >= train_end
+    
+    X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
+    # X_cal,   y_cal   = X.loc[cal_idx],   y.loc[cal_idx]
+    X_test,  y_test  = X.iloc[test_idx],  y.iloc[test_idx]
+    
+    print(f"Train: {len(X_train)} rows, Test: {len(X_test)} rows")
     results = {}
     start = time.time()
     model = model
@@ -76,11 +93,22 @@ def evaluate_model(model_name, model, X_train, y_train, X_test, y_test):
     r2 = r2_score(y_test, y_pred)
     print("r2:", r2)
     print(f"Time taken: {elapsed:.3f} seconds")
+
+    start = time.time()
+    cv = TimeSeriesSplit(n_splits=5)
+    cv_scores = cross_val_score(model, X, y, cv=cv, scoring="neg_root_mean_squared_error")
+    mean_rmse = - cv_scores.mean()
+    sd_rmse = cv_scores.std()
+    end = time.time()
+    elapsed = end - start
+    print(f"Time taken: {elapsed:.3f} seconds")
     results = {
         "model": model_name,
         "RMSE": rmse,
         "r2": r2,
-        "time taken": f"{elapsed:.3f}"
+        "time taken": f"{elapsed:.3f}",
+        "mean RMSE": mean_rmse,
+        "standard deviation RMSE": sd_rmse
     }
     return results
 
