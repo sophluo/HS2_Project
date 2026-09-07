@@ -4,6 +4,8 @@ from sklearn.metrics import r2_score
 import time
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.model_selection import cross_val_score
+from sklearn.metrics import mean_absolute_error
+import matplotlib.pyplot as plt
 
 def prepare_data(df):
     df["datetime"] = pd.to_datetime(df["datetime"])
@@ -34,10 +36,7 @@ def prepare_data(df):
     df["day_of_year"] = df.index.dayofyear
     df["is_weekend"] = df["day_of_week"].isin([5, 6]).astype(int)
 
-    mask = (
-        ((df["day_of_week"] < 5) & (df["hour"] >= 8) & (df["hour"] < 18))
-        | ((df["day_of_week"] == 5) & (df["hour"] >= 8) & (df["hour"] < 13))
-    )
+    mask = (((df["day_of_week"] < 5) & (df["hour"] >= 8) & (df["hour"] < 18)) | ((df["day_of_week"] == 5) & (df["hour"] >= 8) & (df["hour"] < 13)))
     df["during_work_hours"] = mask.astype(int)
 
     # Rolling means and lags built from the IMPUTED series (continuous)
@@ -47,6 +46,26 @@ def prepare_data(df):
     df["lag_1"]  = df["target_imputed"].shift(1)
     df["lag_2"]  = df["target_imputed"].shift(2)
     df["lag_3"]  = df["target_imputed"].shift(3)
+    # df["lag_4"]  = df["target_imputed"].shift(4)
+    # df["lag_5"]  = df["target_imputed"].shift(5)
+    # df["lag_6"]  = df["target_imputed"].shift(6)
+    # df["lag_7"]  = df["target_imputed"].shift(7)
+    # df["lag_8"]  = df["target_imputed"].shift(8)
+    # df["lag_9"]  = df["target_imputed"].shift(9)
+    # df["lag_10"] = df["target_imputed"].shift(10)
+    # df["lag_11"] = df["target_imputed"].shift(11)
+    # df["lag_12"] = df["target_imputed"].shift(12)
+    # df["lag_13"] = df["target_imputed"].shift(13)
+    # df["lag_14"] = df["target_imputed"].shift(14)
+    # df["lag_15"] = df["target_imputed"].shift(15)
+    # df["lag_16"] = df["target_imputed"].shift(16)
+    # df["lag_17"] = df["target_imputed"].shift(17)
+    # df["lag_18"] = df["target_imputed"].shift(18)
+    # df["lag_19"] = df["target_imputed"].shift(19)
+    # df["lag_20"] = df["target_imputed"].shift(20)
+    # df["lag_21"] = df["target_imputed"].shift(21)
+    # df["lag_22"] = df["target_imputed"].shift(22)
+    # df["lag_23"] = df["target_imputed"].shift(23)
     df["lag_24"] = df["target_imputed"].shift(24)
 
     df = df.dropna()
@@ -71,7 +90,7 @@ def evaluate_model(df, model_name, model, X, y):
     
     # Split indices
     train_idx = df.index < train_end
-    # # cal_idx   = (df_air_quality.index >= train_end) & (df_air_quality.index < cal_end)
+    # # cal_idx   = (df.index >= train_end) & (df.index < cal_end)
     test_idx  = df.index >= train_end
     
     X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
@@ -93,6 +112,33 @@ def evaluate_model(df, model_name, model, X, y):
     r2 = r2_score(y_test, y_pred)
     print("r2:", r2)
     print(f"Time taken: {elapsed:.3f} seconds")
+
+
+    
+    # Create a plot to compare the forecast with the actual test data
+    plt.figure(figsize=(24,6))
+    plt.plot(df.index[train_idx], y_train.values, label="Training Data")
+    plt.plot(df.index[test_idx], y_test.values, label="Actual Data", color="orange")
+    plt.plot(df.index[test_idx], y_pred, label="Forecasted Data", color="green")
+    plt.title(f"{model_name} Model Evaluation")
+    plt.xlabel("Date")
+    plt.ylabel("$PM_{10}$ ($\mu g/m^3$)")
+    plt.legend()
+    plt.show()
+
+    plt.figure(figsize=(24,6))
+    plt.plot(df.index[test_idx], abs(y_test.values - y_pred), label="Absolute residuals", linestyle="dashed", color="gray")
+    plt.axhline(y=0, color='red', linestyle='--', alpha=0.5)
+    plt.axhline(y=mean_absolute_error(y_test.values, y_pred), label="MAE", color='green', linestyle='--', alpha=0.5)
+    rolling_mean = pd.Series(abs(y_test.values - y_pred)).rolling(window=24).mean()
+    plt.plot(df.index[test_idx], rolling_mean, color='blue', label='24‑hour rolling mean')
+    plt.title("Linear Regression Model Evaluation")
+    plt.xlabel("Date")
+    plt.ylabel("$PM_{10} (\mu g/m^3)$")
+    plt.legend()
+    plt.show()
+    
+    
 
     start = time.time()
     cv = TimeSeriesSplit(n_splits=5)
