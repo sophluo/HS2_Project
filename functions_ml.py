@@ -7,6 +7,7 @@ from sklearn.model_selection import cross_val_score
 from sklearn.metrics import mean_absolute_error
 import matplotlib.pyplot as plt
 import numpy as np
+from sklearn.ensemble import RandomForestRegressor
 
 lag_sets = {
     "baseline": [1, 2, 3, 24],
@@ -14,6 +15,24 @@ lag_sets = {
     "all_lags": list(range(1, 25)),
     "selected_lags": [1, 2, 3, 6, 12, 18, 24]
 }
+
+unit_map = {
+    "air_quality": {
+        "label": r"$PM_{10}$ ($\mu g/m^3$)",
+        "unit":  r"$\mu g/m^3$",
+    },
+    "noise": {
+        "label": "Sound level (dB(A))",
+        "unit":  "dB(A)",
+    },
+    "vibration": {
+        "label": "PPV (mm/s)",
+        "unit":  "mm/s",
+    }
+}
+
+
+   
 
 def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="baseline"):
     df["datetime"] = pd.to_datetime(df["datetime"])
@@ -75,6 +94,22 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="baseli
 
     return df, X_train, X_test, y_train, y_test, train_idx, test_idx
 
+
+
+def get_top_features(X_train, y_train, top_k):
+    """
+    Fit a quick RandomForest on the training data only 
+    and return the names of the top_k most important features by
+    feature_importances_, ranked descending.
+    """
+    ranker = RandomForestRegressor(random_state=42, n_estimators=100)
+    ranker.fit(X_train, y_train)
+    importances = pd.Series(ranker.feature_importances_, index=X_train.columns)
+    top_features = importances.sort_values(ascending=False).head(top_k).index.tolist()
+    return top_features
+
+
+
 def evaluate_model(model, X_train, X_test, y_train, y_test):
     print(f"Train: {len(X_train)} rows, Test: {len(X_test)} rows")
     results = {}
@@ -125,7 +160,8 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
  
         model.fit(X_window, y_window)
         pred = model.predict(X_test_window)
-        pred = np.clip(pred, 0, 100)
+        upper = y_window.max() * 1.5   # or some rule
+        pred = np.clip(pred, 0, upper)
         predictions.extend(pred)
 
     end = time.time()
@@ -155,6 +191,8 @@ def plot_forecast(result):
     model = result["Model"]
     rolling = result["Rolling"]
     window = result["Window"]
+    unit = result["Unit"]
+    label = result["Unit label"]
 
     if rolling:
         title = f"{model} - rolling window ({window})"
@@ -166,7 +204,7 @@ def plot_forecast(result):
     plt.plot(y_test.index, y_pred, label="Forecast", color="green")
     plt.title(title)
     plt.xlabel("Date")
-    plt.ylabel(r"$PM_{10}$ ($\mu g/m^3$)")
+    plt.ylabel(label)
     plt.legend()
     plt.tight_layout()
     plt.show()
@@ -179,8 +217,9 @@ def plot_forecast(result):
     plt.plot(y_test.index, rolling_mean, color='blue', label='24‑hour rolling mean')
     plt.title(f"{model} Model Evaluation")
     plt.xlabel("Date")
-    plt.ylabel(r"Absolute residuals ($\mu g/m^3$)")
-    plt.ylim(-20, 50)
+    plt.ylabel(f"Absolute residuals ({unit})")
+    m = max(10, abs(y_test.values - y_pred).max() * 1.1)
+    plt.ylim(-m, m)
     plt.legend()
     plt.show()
 
@@ -214,8 +253,21 @@ def plot_forecast(result):
 
 experiments = []
 
-def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rolling=False, window=720, horizon=24, plot=False):
+def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rolling=False, window=720, horizon=24, plot=False, top_k_features=None, features=None):
+    info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
+    
     df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config)
+    
+    selected_features = list(X_train.columns)
+    if features is not None:
+        selected_features = features
+        X_train = X_train[selected_features]
+        X_test = X_test[selected_features]
+    if top_k_features is not None:
+        selected_features = get_top_features(X_train, y_train, top_k_features)
+        X_train = X_train[selected_features]
+        X_test = X_test[selected_features]
+        
     if rolling == True:
         result = rolling_window(df, model, X_train, y_train, X_test, y_test, window=window, horizon=horizon)
     else:
@@ -230,6 +282,9 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rol
         "Rolling": rolling,
         "Window": window if rolling else None,
         "Horizon": horizon if rolling else None,
+        "Number of features": len(selected_features), 
+        "Unit": info["unit"],
+        "Unit label": info["label"],
         "RMSE": result["RMSE"],
         "MAE": result["MAE"],
         "r2": result["r2"],
@@ -246,5 +301,5 @@ def experiments_to_df():
     results_df["RMSE"] = results_df["RMSE"].astype(float)
     results_df["MAE"]  = results_df["MAE"].astype(float)
     results_df["r2"]   = results_df["r2"].astype(float)
-    results_df = results_df.drop(columns=["y_test", "y_pred"]).sort_values("RMSE")
+    results_df = results_df.sort_values("RMSE")
     return results_df
