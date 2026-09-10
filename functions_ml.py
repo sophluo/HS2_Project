@@ -103,8 +103,9 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
         "y_test": y_test
     }
     return results
+
     
-def rolling_window(df, model, X_train, y_train, X_test, y_test, window):
+def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon):
     # Stitch train + test back into one continuous series so i indexes into something the right length.
     X_full = pd.concat([X_train, X_test])
     y_full = pd.concat([y_train, y_test])
@@ -115,17 +116,17 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window):
  
     predictions = []
  
-    for i in range(train_size, len(X_full)):
+    for i in range(train_size, len(X_full), horizon):
  
         X_window = X_full.iloc[i-window:i]
         y_window = y_full.iloc[i-window:i]
  
-        X_test_window = X_full.iloc[[i]]
+        X_test_window = X_full.iloc[i:i+horizon]
  
         model.fit(X_window, y_window)
-        pred = model.predict(X_test_window)[0]
+        pred = model.predict(X_test_window)
         pred = np.clip(pred, 0, 100)
-        predictions.append(pred)
+        predictions.extend(pred)
 
     end = time.time()
     elapsed = end - start
@@ -147,13 +148,13 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window):
     return results
 
 
-def plot_forecast(experiment):
-    y_test = experiment["y_test"]
-    y_pred = experiment["y_pred"]
+def plot_forecast(result):
+    y_test = result["y_test"]
+    y_pred = result["y_pred"]
 
-    model = experiment["Model"]
-    rolling = experiment["Rolling"]
-    window = experiment["Window"]
+    model = result["Model"]
+    rolling = result["Rolling"]
+    window = result["Window"]
 
     if rolling:
         title = f"{model} - rolling window ({window})"
@@ -163,7 +164,6 @@ def plot_forecast(experiment):
     plt.figure(figsize=(24, 6))
     plt.plot(y_test.index, y_test.values, label="Actual", color="orange")
     plt.plot(y_test.index, y_pred, label="Forecast", color="green")
-
     plt.title(title)
     plt.xlabel("Date")
     plt.ylabel(r"$PM_{10}$ ($\mu g/m^3$)")
@@ -214,12 +214,13 @@ def plot_forecast(experiment):
 
 experiments = []
 
-def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rolling=False, window=720):
+def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rolling=False, window=720, horizon=24, plot=False):
     df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config)
     if rolling == True:
-        result = rolling_window(df, model, X_train, y_train, X_test, y_test, window=window)
+        result = rolling_window(df, model, X_train, y_train, X_test, y_test, window=window, horizon=horizon)
     else:
         result = evaluate_model(model, X_train, X_test, y_train, y_test)
+
 
     experiments.append({
         "Experiment": len(experiments) + 1,
@@ -228,6 +229,7 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rol
         "Lag config": lag_config,
         "Rolling": rolling,
         "Window": window if rolling else None,
+        "Horizon": horizon if rolling else None,
         "RMSE": result["RMSE"],
         "MAE": result["MAE"],
         "r2": result["r2"],
@@ -235,6 +237,9 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rol
         "y_pred": result["y_pred"],
         "y_test": result["y_test"]
     })
+    
+    if plot == True:
+        plot_forecast(experiments[-1])
 
 def experiments_to_df():
     results_df = pd.DataFrame(experiments)
