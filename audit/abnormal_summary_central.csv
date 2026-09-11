@@ -1,0 +1,105 @@
+monitor_ref,measure_type,rows,physical_outliers,statistical_outliers,total_flagged,flag_percent
+ER-Vib1,vibration,8760,191,3190,3190,36.42
+Turweston North,air_quality,7272,1946,1,1946,26.76
+WC-Vib1,vibration,4416,958,727,965,21.85
+GF-Vib1,vibration,4344,33,798,798,18.37
+Bacombe Lane,air_quality,7272,1012,1308,1308,17.99
+BG-N1,noise,8760,5,1493,1493,17.04
+SR-Vib1,vibration,8760,200,1384,1384,15.8
+SE-Vib1,vibration,8760,125,1336,1336,15.25
+PF-Vib1,vibration,8760,160,1314,1314,15.0
+SH-AQMP2,air_quality,8760,4,1093,1093,12.48
+BRA-Vib1,vibration,8760,66,1011,1011,11.54
+A421-N1,noise,8760,40,925,952,10.87
+Wendover Town,air_quality,3600,26,365,365,10.14
+CFC-NMP1,noise,2136,3,205,205,9.6
+Station Rd,air_quality,7272,25,664,664,9.13
+Nash Lee Lane 2,air_quality,4344,28,395,395,9.09
+CR-AQMP1,air_quality,8760,39,787,787,8.98
+Ellesborough Rd,air_quality,7272,25,652,652,8.97
+SH-AQMP3,air_quality,8760,781,728,781,8.92
+ORC-AQMP,air_quality,8760,32,767,767,8.76
+CHStG-AQMP1,air_quality,8760,31,760,760,8.68
+CVV-AQMP1,air_quality,5088,30,432,432,8.49
+TW-NMP1,noise,8760,1,739,739,8.44
+Grove Farm,air_quality,4344,26,362,362,8.33
+TN-NMP1,noise,8760,0,726,726,8.29
+SDVC,air_quality,4344,27,357,357,8.22
+RR-NMP1,noise,8760,10,716,716,8.17
+LMS-AQMP2,air_quality,8760,36,713,713,8.14
+Nash Lee Road 1,air_quality,4344,26,348,348,8.01
+Grimms Ditch,air_quality,4344,25,347,347,7.99
+WDL-Vib1,vibration,8760,94,694,694,7.92
+Chesham Lane,air_quality,6552,29,515,515,7.86
+Wendover Compound,air_quality,3672,0,282,282,7.68
+ER-NMP1,noise,8760,3,665,665,7.59
+TVV-NMP1,noise,8760,3,638,638,7.28
+Woodlands,air_quality,7272,20,524,524,7.21
+CHStG-AQMP2,air_quality,8760,37,630,630,7.19
+GW-N2,noise,8760,5,620,620,7.08
+AMER-AQMP1,air_quality,8760,10,618,618,7.05
+A421 North,air_quality,6552,23,458,458,6.99
+SH-AQMP1,air_quality,8760,157,605,605,6.91
+LMS-AQMP1,air_quality,8760,39,584,584,6.67
+NLL-NMP2,noise,8760,3,573,573,6.54
+WGT-NMP1,noise,8760,16,570,570,6.51
+CHStP-AQMP2,air_quality,8760,28,569,569,6.5
+Twyford,air_quality,7272,23,469,469,6.45
+NP-AQMP1,air_quality,8760,35,561,561,6.4
+SP-AQMP1,air_quality,8758,44,539,539,6.15
+FCC,air_quality,7272,23,434,434,5.97
+CVV-NMP1,noise,5088,88,298,298,5.86
+Newton Purcell - Finmere,air_quality,6552,114,381,381,5.82
+CAL-AQMP2,air_quality,7272,43,417,417,5.73
+LB-N1,noise,8760,4,492,492,5.62
+Wendover Bus,air_quality,4344,24,240,240,5.52
+GC-NMP1,noise,8760,3,474,474,5.41
+QAR-NMP2,noise,8760,8,457,457,5.22
+CHStP-AQMP1a,air_quality,8760,26,456,456,5.21
+BL-NMP1,noise,8760,5,454,454,5.18
+Turweston East,air_quality,2928,3,137,137,4.68
+WDL-NMP1,noise,8760,116,283,392,4.47
+GD-NMP1,noise,4344,4,181,181,4.17
+AMER-AQMP2,air_quality,2136,21,86,86,4.03
+MF-NMP1,noise,8760,1,339,339,3.87
+WAD-NMP2,noise,8760,3,335,335,3.82
+NCAS6-NMP1,noise,8760,3,331,331,3.78
+GW-N1,noise,8760,5,314,314,3.58
+Chetwode Hermitage,air_quality,7272,156,243,243,3.34
+School End,air_quality,7272,154,232,232,3.19
+WT-NMP1,noise,6552,39,190,190,2.9
+PWC-NMP1,noise,8760,5,252,252,2.88
+HF-N1,noise,8760,0,249,249,2.84
+SDVC-NMP1,noise,4344,3,121,121,2.79
+GF-NMP1,noise,4344,3,106,106,2.44
+SP-AQMP4,air_quality,8760,5,199,199,2.27
+FCC-NMP1,noise,8760,23,176,176,2.01
+WSO-NMP1,noise,8760,3,172,172,1.96
+LM-NMP1,noise,8760,2,169,169,1.93
+CSP-NMP2,noise,8760,0,167,167,1.91
+SP-AQMP3a,air_quality,8760,4,163,163,1.86
+PTC-NMP,noise,8760,6,139,139,1.59
+BLH-NMP1,noise,8760,9,138,138,1.58
+CW-N1,noise,8760,2,124,124,1.42
+LT-N1,noise,8760,4,117,117,1.34
+NPF-N1,noise,8760,0,111,111,1.27
+MDL-NMP1,noise,8760,3,104,104,1.19
+SP-NMP1,noise,8760,1,100,100,1.14
+RA-N1,noise,8760,1,95,95,1.08
+BFH-NMP1,noise,8760,6,94,94,1.07
+FTN-N1,noise,8760,1,81,81,0.92
+ORC-NMP1,noise,8760,4,72,72,0.82
+PKF-NMP1,noise,8760,0,69,69,0.79
+SP-AQMP2,air_quality,8760,2,67,67,0.76
+HC-NMP1,noise,8760,0,67,67,0.76
+NCAS5-NMP1,noise,4344,3,29,29,0.67
+CSG-NMP1,noise,8760,18,57,57,0.65
+AM-NMP1,noise,8760,4,28,28,0.32
+LSF-NMP1,noise,8760,3,27,27,0.31
+NLL-NMP1,noise,4344,11,7,12,0.28
+HGF-NMP1,noise,2880,5,5,5,0.17
+HHF-NMP1,noise,5880,8,9,9,0.15
+SHC-NMP1,noise,8760,9,8,11,0.13
+WDV-NMP1,noise,8760,6,7,7,0.08
+SE-NMP1,noise,8760,1,5,5,0.06
+HFF-NMP1,noise,744,0,0,0,0.0
