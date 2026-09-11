@@ -19,14 +19,17 @@ lag_sets = {
 
 unit_map = {
     "air_quality": {
+        "target_col": "pm10_ug_m3",
         "label": r"$PM_{10}$ ($\mu g/m^3$)",
         "unit":  r"$\mu g/m^3$",
     },
     "noise": {
+        "target_col": "noise_leq",
         "label": "Sound level (dB(A))",
         "unit":  "dB(A)",
     },
     "vibration": {
+        "target_col": "ppv_resultant",
         "label": "PPV (mm/s)",
         "unit":  "mm/s",
     }
@@ -97,7 +100,7 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="baseli
 
 
 
-def get_top_features(X_train, y_train, top_k):
+def get_top_features(X_train, y_train, top_k, monitor=None):
     """
     Fit a quick RandomForest on the training data only 
     and return the names of the top_k most important features by
@@ -105,11 +108,80 @@ def get_top_features(X_train, y_train, top_k):
     """
     ranker = RandomForestRegressor(random_state=42, n_estimators=100)
     ranker.fit(X_train, y_train)
+
+    # Get feature importances
+    importances = ranker.feature_importances_
+    
+    indices = np.argsort(importances)
+
+    fig, ax = plt.subplots()
+    ax.barh(range(len(importances)), importances[indices])
+    ax.set_yticks(range(len(importances)))
+    _ = ax.set_yticklabels(np.array(X_train.columns)[indices])
+    plt.xlabel("Importance")
+    plt.ylabel("Feature")
+    plt.title(f"Random forest regression model - feature importance for {monitor}")
+    
+    
     importances = pd.Series(ranker.feature_importances_, index=X_train.columns)
     top_features = importances.sort_values(ascending=False).head(top_k).index.tolist()
     return top_features
 
 
+def run_baseline(df, target_col=None, train_end="2025-12-01"):
+    info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
+    target_col = info.get("target_col")
+    df_prep, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, target_col=target_col)
+    
+    # Prepare a prediction DataFrame aligned with test index
+    test_pred = y_test.copy()  # keep the true values for reference
+    
+    # Full series for shifting (must have the same index as df_air_quality)
+    
+    full_series = df_prep[target_col]
+    
+    # Persistence baselines
+    test_pred["pred_persist_1h"]   = full_series.shift(1).loc[X_test.index]
+    test_pred["pred_persist_24h"]  = full_series.shift(24).loc[X_test.index]
+    test_pred["pred_persist_168h"] = full_series.shift(168).loc[X_test.index]
+    
+    # Seasonal daily baseline: average by hour from training data
+    test_pred["seasonal_daily"] = X_test.index.hour.map(y_train.groupby(X_train.index.hour).mean())
+    
+    # Weekly Seasonal Baseline (much better for weekdays vs weekends)
+    # Basically calculates the average target value during training for this same day of the week and same hour
+    test_pred["seasonal_weekly"] = X_test.apply(lambda row: y_train[(X_train.index.dayofweek == row.name.dayofweek) & (X_train.index.hour == row.name.hour)].mean(), axis=1)
+    
+    # Evaluate each baseline
+    baseline_results = []
+    for col in ["pred_persist_1h", "pred_persist_24h", "pred_persist_168h", "seasonal_daily", "seasonal_weekly"]:
+        rmse = root_mean_squared_error(y_test, test_pred[col])
+        mae = mean_absolute_error(y_test, test_pred[col])
+        r2 = r2_score(y_test, test_pred[col])
+        print(f"{col} RMSE: {rmse:.2f}")
+        print(f"{col} MAE: {mae:.2f}")
+        print(f"{col} r2: {r2:.3f}")
+            
+
+        baseline_results.append({
+            "Model": col,
+            "Train end": train_end,
+            "Lag config": None,
+            "Rolling": None,
+            "Window": None,
+            "Horizon": None,
+            "Number of features": None, 
+            "Unit": info["unit"],
+            "Unit label": info["label"],
+            "RMSE": rmse,
+            "MAE": mae,
+            "r2": r2,
+            "time": 0.000,
+            "y_pred": test_pred[col].values,
+            "y_test": y_test
+        })
+        
+    return baseline_results
 
 def evaluate_model(model, X_train, X_test, y_train, y_test):
     print(f"Train: {len(X_train)} rows, Test: {len(X_test)} rows")
@@ -268,7 +340,6 @@ def plot_forecast(result):
 
 
 def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rolling=False, window=720, horizon=24, plot=False, top_k_features=None, features=None):
-    experiments = []
     info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
     
     df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config)
@@ -290,7 +361,6 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rol
 
 
     experiment = {
-        "Experiment": len(experiments) + 1,
         "Model": f"{model.__class__.__name__}",
         "Train end": train_end,
         "Lag config": lag_config,
@@ -312,7 +382,7 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rol
         plot_forecast(experiment)
     return experiment
 
-def experiments_to_df(experiment):
+def experiment_to_df(experiment):
     results_df = pd.DataFrame(experiment)
     results_df["RMSE"] = results_df["RMSE"].astype(float)
     results_df["MAE"]  = results_df["MAE"].astype(float)
