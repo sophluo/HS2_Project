@@ -9,12 +9,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 
-
 lag_sets = {
-    "baseline": [1, 2, 3, 24],
-    "short_lags": [1, 2, 3, 4, 5, 6],
-    "all_lags": list(range(1, 25)),
-    "selected_lags": [1, 2, 3, 6, 12, 18, 24]
+    "original_lags": [1, 2, 3, 24],
+    "short_lags_6h": [1, 2, 3, 4, 5, 6],
+    "all_lags_24h": list(range(1, 25)),
 }
 
 unit_map = {
@@ -33,12 +31,9 @@ unit_map = {
         "label": "PPV (mm/s)",
         "unit":  "mm/s",
     }
-}
+}  
 
-
-   
-
-def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="baseline"):
+def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="original_lags"):
     df["datetime"] = pd.to_datetime(df["datetime"])
     df = df.set_index("datetime")
     if target_col == None:
@@ -97,8 +92,6 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="baseli
     X_test,  y_test  = X.iloc[test_idx],  y.iloc[test_idx]
 
     return df, X_train, X_test, y_train, y_test, train_idx, test_idx
-
-
 
 def get_top_features(X_train, y_train, top_k, monitor=None):
     """
@@ -162,7 +155,6 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
         print(f"{col} MAE: {mae:.2f}")
         print(f"{col} r2: {r2:.3f}")
             
-
         baseline_results.append({
             "Model": col,
             "Train end": train_end,
@@ -211,7 +203,6 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
         "y_test": y_test
     }
     return results
-
     
 def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon):
     # Stitch train + test back into one continuous series so i indexes into something the right length.
@@ -257,7 +248,7 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
     return results
 
 
-def plot_forecast(result):
+def plot_forecast(result, experiment):
     y_test = result["y_test"]
     y_pred = result["y_pred"]
 
@@ -267,79 +258,52 @@ def plot_forecast(result):
     unit = result["Unit"]
     label = result["Unit label"]
 
-    if rolling:
-        title = f"{model} - rolling window ({window})"
-    else:
-        title = f"{model} - standard"
-
-    plt.figure(figsize=(24, 6))
-    plt.plot(y_test.index, y_test.values, label="Actual", color="orange")
-    plt.plot(y_test.index, y_pred, label="Forecast", color="green")
-    plt.title(title)
-    plt.xlabel("Date")
-    plt.ylabel(label)
-    plt.legend()
-    plt.tight_layout()
-    plt.show()
-
-    plt.figure(figsize=(24,6))
-    plt.plot(y_test.index, y_test.values - y_pred, label="Residuals", linestyle="dashed", color="gray")
-    plt.axhline(y=0, color='red', linestyle='--', alpha=0.5)
-    rolling_mean = pd.Series(y_test.values - y_pred).rolling(window=24).mean()
-    plt.plot(y_test.index, rolling_mean, color='blue', label='24‑hour rolling mean')
-    plt.title(f"{model} Model Evaluation")
-    plt.xlabel("Date")
-    plt.ylabel(f"Residuals ({unit})")
-    min_lim = min(10, (y_test.values - y_pred).min() * 1.1)
-    max_lim = max(10, (y_test.values - y_pred).max() * 1.1)
-    plt.ylim(min_lim, max_lim)
-    plt.legend()
-    plt.show()
+    title = f"Timeseries plot of top performing model ({model}), experiment: {experiment}"
+    fig, (ax1, ax2, ax3) = plt.subplots(
+    3, 1,
+    sharex=True,
+    figsize=(24, 18),
+    constrained_layout=True
+    )
     
-    plt.figure(figsize=(24,6))
-    plt.plot(y_test.index, abs(y_test.values - y_pred), label="Absolute residuals", linestyle="dashed", color="gray")
-    plt.axhline(y=0, color='red', linestyle='--', alpha=0.5)
-    plt.axhline(y=mean_absolute_error(y_test.values, y_pred), label="MAE", color='green', linestyle='--', alpha=0.5)
+    ax1.plot(y_test.index, y_test.values, label=f"Measured values", color="orange")
+    ax1.plot(y_test.index, y_pred, label=f"Forecasted values", color="green")
+    ax1.set_title(title)
+    ax1.set_xlabel("Date")
+    ax1.set_ylabel(label)
+    ax1.legend()
+    
+    
+    residuals = y_test.values - y_pred
+    ax2.plot(y_test.index, residuals, label="Residuals", linestyle="dashed", color="gray")
+    ax2.axhline(y=0, label="y = 0", color="red", linestyle="--", alpha=0.5)
+    rolling_mean = pd.Series(residuals, index=y_test.index).rolling(window=24).mean()
+    ax2.plot(y_test.index, rolling_mean, color="blue", label="24-hour rolling mean")
+    ax2.set_title(f"{model} model evaluation, residuals")
+    ax2.set_xlabel("Date")
+    ax2.set_ylabel(f"Residuals ({unit})")
+    min_lim = min(10, residuals.min() * 1.1)
+    max_lim = max(10, residuals.max() * 1.1)
+    ax2.set_ylim(min_lim, max_lim)
+    
+    ax2.legend()
+
+    ax3.plot(y_test.index, abs(y_test.values - y_pred), label="Absolute residuals", linestyle="dashed", color="gray")
+    ax3.axhline(y=0, label="y = 0", color='red', linestyle='--', alpha=0.5)
+    ax3.axhline(y=mean_absolute_error(y_test.values, y_pred), label=f"MAE = {round(mean_absolute_error(y_test.values, y_pred), 2)} {unit}", color='green', linestyle='--', alpha=0.5)
     rolling_mean = pd.Series(abs(y_test.values - y_pred)).rolling(window=24).mean()
-    plt.plot(y_test.index, rolling_mean, color='blue', label='24‑hour rolling mean')
-    plt.title(f"{model} Model Evaluation")
-    plt.xlabel("Date")
-    plt.ylabel(f"Absolute residuals ({unit})")
+    ax3.plot(y_test.index, rolling_mean, color='blue', label='24‑hour rolling mean')
+    ax3.set_title(f"{model} model evaluation, absolute residuals")
+    ax3.set_xlabel("Date")
+    ax3.set_ylabel(f"Absolute residuals ({unit})")
     m = max(10, abs(y_test.values - y_pred).max() * 1.1)
-    plt.ylim(-m, m)
-    plt.legend()
-    plt.show()
-
-# def plot_forecast(y_test, y_pred, title):
-    # Create a plot to compare the forecast with the actual test data
-    # plt.figure(figsize=(24,6))
-    # plt.plot(df.index[train_idx], y_train.values, label="Training Data")
-    # plt.plot(df.index[test_idx], y_test.values, label="Actual Data", color="orange")
-    # plt.plot(df.index[test_idx], predictions, label="Forecasted Data", color="green")
-    # plt.title(f"{model_name} Model Evaluation")
-    # plt.xlabel("Date")
-    # plt.ylabel(r"$PM_{10}$ ($\mu g/m^3$)")
-    # plt.ylim(-20, 320)
-    # plt.legend()
-    # plt.show()
+    ax3.set_ylim(-m, m)
+    ax3.legend()
     
-    # plt.figure(figsize=(24,6))
-    # plt.plot(df.index[test_idx], abs(y_test.values - predictions), label="Absolute residuals", linestyle="dashed", color="gray")
-    # plt.axhline(y=0, color='red', linestyle='--', alpha=0.5)
-    # plt.axhline(y=mean_absolute_error(y_test.values, predictions), label="MAE", color='green', linestyle='--', alpha=0.5)
-    # rolling_mean = pd.Series(abs(y_test.values - predictions)).rolling(window=24).mean()
-    # plt.plot(df.index[test_idx], rolling_mean, color='blue', label='24‑hour rolling mean')
-    # plt.title(f"{model_name} Model Evaluation")
-    # plt.xlabel("Date")
-    # plt.ylabel(r"Absolute residuals ($\mu g/m^3$)")
-    # plt.ylim(-20, 50)
-    # plt.legend()
-    # plt.show()
     
 
 
-
-def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rolling=False, window=720, horizon=24, plot=False, top_k_features=None, features=None):
+def run_experiment(df, model, train_end="2025-12-01", lag_config="original_lags", rolling=False, window=720, horizon=24, plot=False, top_k_features=None, features=None):
     info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
     
     df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config)
@@ -378,8 +342,6 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="baseline", rol
         "y_test": result["y_test"]
     }
     
-    if plot == True:
-        plot_forecast(experiment)
     return experiment
 
 def experiment_to_df(experiment):
