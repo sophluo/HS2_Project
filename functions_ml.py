@@ -271,6 +271,8 @@ def plot_forecast(result, experiment):
     ax1.set_title(title)
     ax1.set_xlabel("Date")
     ax1.set_ylabel(label)
+    ax1.set_ylim(min(y_test.values.min() / 1.1, min(y_pred) / 1.1), max(y_test.values.max() * 1.1, max(y_pred) * 1.1))
+    ax1.grid(alpha=0.3)
     ax1.legend()
     
     
@@ -285,7 +287,7 @@ def plot_forecast(result, experiment):
     min_lim = min(10, residuals.min() * 1.1)
     max_lim = max(10, residuals.max() * 1.1)
     ax2.set_ylim(min_lim, max_lim)
-    
+    ax2.grid(alpha=0.3)
     ax2.legend()
 
     ax3.plot(y_test.index, abs(y_test.values - y_pred), label="Absolute residuals", linestyle="dashed", color="gray")
@@ -297,7 +299,8 @@ def plot_forecast(result, experiment):
     ax3.set_xlabel("Date")
     ax3.set_ylabel(f"Absolute residuals ({unit})")
     m = max(10, abs(y_test.values - y_pred).max() * 1.1)
-    ax3.set_ylim(-m, m)
+    ax3.set_ylim(0, m)
+    ax3.grid(alpha=0.6)
     ax3.legend()
     
     
