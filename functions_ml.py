@@ -10,6 +10,7 @@ import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 
 lag_sets = {
+    "original_lags": [1, 2, 3, 24],
     "minimal_lags": [24, 48, 168, 336],
     "all_lags_48h":  list(range(24, 49)) + [168, 336],
     "lag_168h": [168, 336]
@@ -68,6 +69,11 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
     df["during_work_hours"] = mask.astype(int)
 
     # Lags built from the IMPUTED series (continuous)
+    # Rolling means and lags built from the IMPUTED series (continuous)
+    if lag_config=="original_lags":
+        df["rolling_mean_3h"]  = df["target_imputed"].rolling(3,  min_periods=1).mean().shift(1)
+        df["rolling_mean_6h"]  = df["target_imputed"].rolling(6,  min_periods=1).mean().shift(1)
+        df["rolling_mean_24h"] = df["target_imputed"].rolling(24, min_periods=1).mean().shift(1)
     for lag in lag_sets[lag_config]:
         df[f"lag_{lag}"] = df["target_imputed"].shift(lag)
 
