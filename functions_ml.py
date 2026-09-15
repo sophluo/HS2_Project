@@ -10,9 +10,10 @@ import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 
 lag_sets = {
-    "original_lags": [1, 2, 3, 24],
-    "short_lags_6h": [1, 2, 3, 4, 5, 6],
-    "all_lags_24h": list(range(1, 25)),
+    "minimal_lags": [24, 48, 168, 336],
+    "all_lags_48h":  list(range(24, 49)) + [168, 336],
+    "lag_168h": [168, 336]
+    
 }
 
 unit_map = {
@@ -33,7 +34,7 @@ unit_map = {
     }
 }  
 
-def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="original_lags"):
+def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags"):
     df["datetime"] = pd.to_datetime(df["datetime"])
     df = df.set_index("datetime")
     if target_col == None:
@@ -66,10 +67,7 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="origin
     mask = (((df["day_of_week"] < 5) & (df["hour"] >= 8) & (df["hour"] < 18)) | ((df["day_of_week"] == 5) & (df["hour"] >= 8) & (df["hour"] < 13)))
     df["during_work_hours"] = mask.astype(int)
 
-    # Rolling means and lags built from the IMPUTED series (continuous)
-    df["rolling_mean_3h"]  = df["target_imputed"].rolling(3,  min_periods=1).mean().shift(1)
-    df["rolling_mean_6h"]  = df["target_imputed"].rolling(6,  min_periods=1).mean().shift(1)
-    df["rolling_mean_24h"] = df["target_imputed"].rolling(24, min_periods=1).mean().shift(1)
+    # Lags built from the IMPUTED series (continuous)
     for lag in lag_sets[lag_config]:
         df[f"lag_{lag}"] = df["target_imputed"].shift(lag)
 
@@ -306,7 +304,7 @@ def plot_forecast(result, experiment):
     
 
 
-def run_experiment(df, model, train_end="2025-12-01", lag_config="original_lags", rolling=False, window=720, horizon=24, plot=False, top_k_features=None, features=None):
+def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags", rolling=True, window=720, horizon=24, plot=False, top_k_features=None, features=None):
     info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
     
     df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config)

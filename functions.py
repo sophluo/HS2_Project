@@ -307,32 +307,36 @@ def extract_excel_to_csv(
     df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
 
 
-
-    # --- New filtering logic ---
     # Map month names to numbers
     month_map = {
-        'january': 1, 'february': 2, 'march': 3, 'april': 4,
-        'may': 5, 'june': 6, 'july': 7, 'august': 8,
-        'september': 9, 'october': 10, 'november': 11, 'december': 12
+        'january': 1,   'jan': 1,
+        'february': 2,  'feb': 2,
+        'march': 3,     'mar': 3,
+        'april': 4,     'apr': 4,
+        'may': 5,
+        'june': 6,      'jun': 6,
+        'july': 7,      'jul': 7,
+        'august': 8,    'aug': 8,
+        'september': 9, 'sep': 9, 'sept': 9,
+        'october': 10,  'oct': 10,
+        'november': 11, 'nov': 11,
+        'december': 12, 'dec': 12
     }
+
+    stem_lower = input_file.stem.lower()
     
-    # Extract month from the filename (e.g., "Area Central Raw Data_February_2025_...")
-    match = re.search(r'[ _]([A-Za-z]+)[ _](\d{4})', input_file.stem.lower())
-    # Inside extract_excel_to_csv, replace the match line with:
-# match = re.search(r'[ _]([A-Za-z]+)[ _](\d{4})(?:[ _]|$)', input_file.stem)
-    if match:
-        month_name = match.group(1)
-        if month_name in month_map:
-            target_month = month_map[month_name]
-            # Filter rows where datetime belongs to that month
-            df = df[df['datetime'].dt.month == target_month]
-        else:
-            print(f"Warning: Unknown month '{month_name}' in filename {input_file.name}, skipping month filter.")
+    matched_month = None
+    for name in sorted(month_map, key=len, reverse=True):
+        if re.search(rf'(?<![a-z]){re.escape(name)}(?![a-z])', stem_lower):
+            matched_month = month_map[name]
+            break
+
+    if matched_month is not None:
+        df = df[df['datetime'].dt.month == matched_month]
     else:
-        print(f"Warning: Could not parse month from filename {input_file.name}, skipping month filter.")
+        print(f"Warning: Could not find a month in filename {input_file.name}, skipping month filter.")
         
-    
-    df = df.dropna(subset=["datetime"])
+        df = df.dropna(subset=["datetime"])
 
     if df.empty:
         print(f"Warning: No valid rows after dropping missing datetime in {sheet_name}.")
