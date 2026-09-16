@@ -153,11 +153,10 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
     baseline_results = []
     for col in ["pred_persist_1h", "pred_persist_24h", "pred_persist_168h", "seasonal_daily", "seasonal_weekly"]:
         rmse = root_mean_squared_error(y_test, test_pred[col])
+        nrmse = rmse / np.std(y_test)
         mae = mean_absolute_error(y_test, test_pred[col])
+        nmae = mae / np.std(y_test)
         r2 = r2_score(y_test, test_pred[col])
-        print(f"{col} RMSE: {rmse:.2f}")
-        print(f"{col} MAE: {mae:.2f}")
-        print(f"{col} r2: {r2:.3f}")
             
         baseline_results.append({
             "Model": col,
@@ -169,9 +168,11 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
             "Number of features": None, 
             "Unit": info["unit"],
             "Unit label": info["label"],
-            "RMSE": rmse,
-            "MAE": mae,
-            "r2": r2,
+            "RMSE": f"{rmse:.3f}",
+            "NRMSE": f"{nrmse:.3f}",
+            "MAE": f"{mae:.3f}",
+            "NMAE": f"{nmae:.3f}",
+            "r2": f"{r2:.3f}",
             "time": 0.000,
             "y_pred": test_pred[col].values,
             "y_test": y_test
@@ -180,7 +181,7 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
     return baseline_results
 
 def evaluate_model(model, X_train, X_test, y_train, y_test):
-    print(f"Train: {len(X_train)} rows, Test: {len(X_test)} rows")
+    print(f"Evaluating {model} model. Train: {len(X_train)} rows, test: {len(X_test)} rows")
     results = {}
     start = time.time()
     model.fit(X_train, y_train)
@@ -190,17 +191,17 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
     elapsed = end - start
 
     rmse = root_mean_squared_error(y_test.values, y_pred)
-    # print("RMSE:", rmse)
+    nrmse = rmse / np.std(y_test.values)
     mae = mean_absolute_error(y_test.values, y_pred)
-    # print("MAE:", mae)
+    nmae = mae / np.std(y_test.values)
     r2 = r2_score(y_test, y_pred)
-    # print("r2:", r2)
-    # print(f"Time taken: {elapsed:.3f} seconds")
 
     results = {
         "model": model,
         "RMSE": f"{rmse:.3f}",
+        "NRMSE": f"{nrmse: 3f}",
         "MAE": f"{mae:.3f}",
+        "NMAE": f"{nmae:.3f}",
         "r2": f"{r2:.3f}",
         "time taken": f"{elapsed:.3f}",
         "y_pred": y_pred,
@@ -209,6 +210,7 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
     return results
     
 def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon):
+    print(f"Evaluating {model} model. Train: {len(X_train)} rows, test: {len(X_test)} rows")
     # Stitch train + test back into one continuous series so i indexes into something the right length.
     X_full = pd.concat([X_train, X_test])
     y_full = pd.concat([y_train, y_test])
@@ -235,15 +237,17 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
     end = time.time()
     elapsed = end - start
     rmse = root_mean_squared_error(y_test.values, predictions)
-    # print(f"RMSE: {rmse:.2f}")
+    nrmse = rmse / np.std(y_test.values)
     mae = mean_absolute_error(y_test.values, predictions)
-    # print(f"MAE: {mae:.2f}")
+    nmae = mae / np.std(y_test.values)
     r2 = r2_score(y_test, predictions)
     # print(f"r2: {r2:.3f}")
     results = {
         "model": model,
         "RMSE": f"{rmse:.3f}",
+        "NRMSE": f"{nrmse:.3f}",
         "MAE": f"{mae:.3f}",
+        "NMAE": f"{nmae:.3f}",
         "r2": f"{r2:.3f}",
         "time taken": f"{elapsed:.3f}",
         "y_pred": predictions,
@@ -342,6 +346,8 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
         "Unit": info["unit"],
         "Unit label": info["label"],
         "RMSE": result["RMSE"],
+        "NRMSE": result["NRMSE"],
+        "NMAE": result["NMAE"],
         "MAE": result["MAE"],
         "r2": result["r2"],
         "time": result["time taken"],
@@ -354,8 +360,10 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
 def experiment_to_df(experiment):
     results_df = pd.DataFrame(experiment)
     results_df["RMSE"] = results_df["RMSE"].astype(float)
+    results_df["NRMSE"] = results_df["NRMSE"].astype(float)
     results_df["MAE"]  = results_df["MAE"].astype(float)
+    results_df["NMAE"] = results_df["NMAE"].astype(float)
     results_df["r2"]   = results_df["r2"].astype(float)
     results_df["time"] = results_df["time"].astype(float)
-    results_df = results_df.sort_values("RMSE")
+    results_df = results_df.sort_values("NRMSE")
     return results_df
