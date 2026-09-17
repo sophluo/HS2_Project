@@ -243,7 +243,7 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
     r2 = r2_score(y_test, predictions)
     # print(f"r2: {r2:.3f}")
     results = {
-        "model": model,
+        "model": f"{model.__class__.__name__}",
         "RMSE": f"{rmse:.3f}",
         "NRMSE": f"{nrmse:.3f}",
         "MAE": f"{mae:.3f}",
