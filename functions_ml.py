@@ -168,11 +168,11 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
             "Number of features": None, 
             "Unit": info["unit"],
             "Unit label": info["label"],
-            "RMSE": f"{rmse:.3f}",
-            "NRMSE": f"{nrmse:.3f}",
-            "MAE": f"{mae:.3f}",
-            "NMAE": f"{nmae:.3f}",
-            "r2": f"{r2:.3f}",
+            "RMSE": rmse,
+            "NRMSE": nrmse,
+            "MAE": mae,
+            "NMAE": nmae,
+            "r2": r2,
             "time": 0.000,
             "y_pred": test_pred[col].values,
             "y_test": y_test
@@ -198,12 +198,12 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
 
     results = {
         "model": model,
-        "RMSE": f"{rmse:.3f}",
-        "NRMSE": f"{nrmse: 3f}",
-        "MAE": f"{mae:.3f}",
-        "NMAE": f"{nmae:.3f}",
-        "r2": f"{r2:.3f}",
-        "time taken": f"{elapsed:.3f}",
+        "RMSE": rmse,
+        "NRMSE": nrmse,
+        "MAE": mae,
+        "NMAE": nmae,
+        "r2": r2,
+        "time taken": elapsed,
         "y_pred": y_pred,
         "y_test": y_test
     }
@@ -259,6 +259,7 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
 def plot_forecast(result, experiment):
     y_test = result["y_test"]
     y_pred = result["y_pred"]
+    mae = result["MAE"]
 
     model = result["Model"]
     rolling = result["Rolling"]
@@ -286,7 +287,7 @@ def plot_forecast(result, experiment):
     
     residuals = y_test.values - y_pred
     ax2.plot(y_test.index, residuals, label="Residuals", linestyle="dashed", color="gray")
-    ax2.axhline(y=0, label="y = 0", color="red", linestyle="--", alpha=0.5)
+    ax2.axhline(y=0, label=f"y = 0 {unit}", color="red", linestyle="--", alpha=0.5)
     rolling_mean = pd.Series(residuals, index=y_test.index).rolling(window=24).mean()
     ax2.plot(y_test.index, rolling_mean, color="blue", label="24-hour rolling mean")
     ax2.set_title(f"{model} model evaluation, residuals")
@@ -299,8 +300,7 @@ def plot_forecast(result, experiment):
     ax2.legend()
 
     ax3.plot(y_test.index, abs(y_test.values - y_pred), label="Absolute residuals", linestyle="dashed", color="gray")
-    ax3.axhline(y=0, label="y = 0", color='red', linestyle='--', alpha=0.5)
-    ax3.axhline(y=mean_absolute_error(y_test.values, y_pred), label=f"MAE = {round(mean_absolute_error(y_test.values, y_pred), 2)} {unit}", color='green', linestyle='--', alpha=0.5)
+    ax3.axhline(y=mean_absolute_error(y_test.values, y_pred), label=f"MAE = {mae:.3f} {unit}", color='green', linestyle='--', alpha=0.5)
     rolling_mean = pd.Series(abs(y_test.values - y_pred)).rolling(window=24).mean()
     ax3.plot(y_test.index, rolling_mean, color='blue', label='24‑hour rolling mean')
     ax3.set_title(f"{model} model evaluation, absolute residuals")
@@ -359,11 +359,8 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
 
 def experiment_to_df(experiment):
     results_df = pd.DataFrame(experiment)
-    results_df["RMSE"] = results_df["RMSE"].astype(float)
-    results_df["NRMSE"] = results_df["NRMSE"].astype(float)
-    results_df["MAE"]  = results_df["MAE"].astype(float)
-    results_df["NMAE"] = results_df["NMAE"].astype(float)
-    results_df["r2"]   = results_df["r2"].astype(float)
-    results_df["time"] = results_df["time"].astype(float)
+    numeric_cols = ["RMSE", "NRMSE", "MAE", "NMAE", "r2", "time"]
+    for col in numeric_cols:
+        results_df[col] = results_df[col].astype(float).round(3)
     results_df = results_df.sort_values("NRMSE")
     return results_df
