@@ -97,7 +97,7 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
 
     return df, X_train, X_test, y_train, y_test, train_idx, test_idx
 
-def get_top_features(X_train, y_train, top_k, monitor=None):
+def get_feature_importances(X_train, y_train, monitor=None):
     """
     Fit a quick RandomForest on the training data only 
     and return the names of the top_k most important features by
@@ -121,8 +121,7 @@ def get_top_features(X_train, y_train, top_k, monitor=None):
     
     
     importances = pd.Series(ranker.feature_importances_, index=X_train.columns)
-    top_features = importances.sort_values(ascending=False).head(top_k).index.tolist()
-    return top_features
+    return pd.Series(importances, index=X_train.columns).sort_values(ascending=False)
 
 
 def run_baseline(df, target_col=None, train_end="2025-12-01"):
