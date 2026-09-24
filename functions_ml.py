@@ -363,3 +363,8 @@ def experiment_to_df(experiment):
         results_df[col] = results_df[col].astype(float).round(3)
     results_df = results_df.sort_values("NRMSE")
     return results_df
+
+def highlight_default_params(row):
+    is_default = row["Is default"] == True
+    color = "background-color: #D9F2D9" if is_default else ""
+    return [color] * len(row)
