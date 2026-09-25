@@ -35,6 +35,8 @@ unit_map = {
     }
 }  
 
+noise_cols = ["noise_leq", "noise_lmax", "noise_l90"]
+
 def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags"):
     df["datetime"] = pd.to_datetime(df["datetime"])
     df = df.set_index("datetime")
@@ -46,6 +48,10 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
             df = df.drop(columns=["noise_lmax", "noise_l90"])
         elif df["measure_type"].mode().iloc[0] == "vibration": 
             target_col = "ppv_resultant"
+
+    if df["measure_type"].mode().iloc[0] == "noise":
+        cols_to_drop = [c for c in noise_cols if c != target_col and c in df.columns]
+        df = df.drop(columns=cols_to_drop)
 
     # Keep the raw target untouched
     df["target_raw"] = df[target_col]
@@ -126,7 +132,7 @@ def get_feature_importances(X_train, y_train, monitor=None):
 
 def run_baseline(df, target_col=None, train_end="2025-12-01"):
     info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
-    target_col = info.get("target_col")
+    target_col = target_col or info.get("target_col")
     df_prep, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, target_col=target_col)
     
     # Prepare a prediction DataFrame aligned with test index
@@ -313,10 +319,10 @@ def plot_forecast(result, experiment):
     
 
 
-def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags", rolling=True, window=720, horizon=24, plot=False, top_k_features=None, features=None):
+def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags", rolling=True, window=720, horizon=24, plot=False, top_k_features=None, features=None, target_col=None):
     info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
     
-    df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config)
+    df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config, target_col=target_col)
     
     selected_features = list(X_train.columns)
     if features is not None:
@@ -327,6 +333,8 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
         selected_features = get_top_features(X_train, y_train, top_k_features)
         X_train = X_train[selected_features]
         X_test = X_test[selected_features]
+
+    print(f"Columns for features: {X_train.columns.tolist()}")
         
     if rolling == True:
         result = rolling_window(df, model, X_train, y_train, X_test, y_test, window=window, horizon=horizon)
