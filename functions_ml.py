@@ -162,6 +162,7 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
         mae = mean_absolute_error(y_test, test_pred[col])
         nmae = mae / np.std(y_test)
         r2 = r2_score(y_test, test_pred[col])
+        smape = np.mean(2 * np.abs(test_pred[col] - y_test.values) / (np.abs(y_test.values) + np.abs(test_pred[col]))) * 100
             
         baseline_results.append({
             "Model": col,
@@ -177,6 +178,7 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
             "NRMSE": nrmse,
             "MAE": mae,
             "NMAE": nmae,
+            "SMAPE": smape,
             "r2": r2,
             "time": 0.000,
             "y_pred": test_pred[col].values,
@@ -200,6 +202,7 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
     mae = mean_absolute_error(y_test.values, y_pred)
     nmae = mae / np.std(y_test.values)
     r2 = r2_score(y_test, y_pred)
+    smape = np.mean(2 * np.abs(y_pred - y_test.values) / (np.abs(y_test.values) + np.abs(y_pred))) * 100
 
     results = {
         "model": model,
@@ -207,6 +210,7 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
         "NRMSE": nrmse,
         "MAE": mae,
         "NMAE": nmae,
+        "SMAPE": smape,
         "r2": r2,
         "time taken": elapsed,
         "y_pred": y_pred,
@@ -246,15 +250,17 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
     mae = mean_absolute_error(y_test.values, predictions)
     nmae = mae / np.std(y_test.values)
     r2 = r2_score(y_test, predictions)
+    smape = np.mean(2 * np.abs(predictions - y_test.values) / (np.abs(y_test.values) + np.abs(predictions))) * 100
     # print(f"r2: {r2:.3f}")
     results = {
         "model": f"{model.__class__.__name__}",
-        "RMSE": f"{rmse:.3f}",
-        "NRMSE": f"{nrmse:.3f}",
-        "MAE": f"{mae:.3f}",
-        "NMAE": f"{nmae:.3f}",
-        "r2": f"{r2:.3f}",
-        "time taken": f"{elapsed:.3f}",
+        "RMSE": rmse,
+        "NRMSE": nrmse,
+        "MAE": mae,
+        "NMAE": nmae,
+        "SMAPE": smape,
+        "r2": r2,
+        "time taken": elapsed,
         "y_pred": predictions,
         "y_test": y_test
     }
@@ -354,8 +360,9 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
         "Unit label": info["label"],
         "RMSE": result["RMSE"],
         "NRMSE": result["NRMSE"],
-        "NMAE": result["NMAE"],
         "MAE": result["MAE"],
+        "NMAE": result["NMAE"],
+        "SMAPE": result["SMAPE"],
         "r2": result["r2"],
         "time": result["time taken"],
         "y_pred": result["y_pred"],
@@ -366,7 +373,7 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
 
 def experiment_to_df(experiment):
     results_df = pd.DataFrame(experiment)
-    numeric_cols = ["RMSE", "NRMSE", "MAE", "NMAE", "r2", "time"]
+    numeric_cols = ["RMSE", "NRMSE", "MAE", "NMAE", "r2", "SMAPE", "time"]
     for col in numeric_cols:
         results_df[col] = results_df[col].astype(float).round(3)
     results_df = results_df.sort_values("NRMSE")
