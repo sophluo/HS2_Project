@@ -165,15 +165,15 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
         smape = np.mean(2 * np.abs(test_pred[col] - y_test.values) / (np.abs(y_test.values) + np.abs(test_pred[col]))) * 100
             
         baseline_results.append({
-            "Model": col,
-            "Train end": train_end,
-            "Lag config": None,
-            "Rolling": None,
-            "Window": None,
-            "Horizon": None,
-            "Number of features": None, 
-            "Unit": info["unit"],
-            "Unit label": info["label"],
+            "model": col,
+            "train_end": train_end,
+            "lag_config": None,
+            "rolling": None,
+            "window": None,
+            "horizon": None,
+            "num_features": None, 
+            "unit": info["unit"],
+            "unit_label": info["label"],
             "RMSE": rmse,
             "NRMSE": nrmse,
             "MAE": mae,
@@ -212,7 +212,7 @@ def evaluate_model(model, X_train, X_test, y_train, y_test):
         "NMAE": nmae,
         "SMAPE": smape,
         "r2": r2,
-        "time taken": elapsed,
+        "time": elapsed,
         "y_pred": y_pred,
         "y_test": y_test
     }
@@ -260,7 +260,7 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
         "NMAE": nmae,
         "SMAPE": smape,
         "r2": r2,
-        "time taken": elapsed,
+        "time": elapsed,
         "y_pred": predictions,
         "y_test": y_test
     }
@@ -272,11 +272,11 @@ def plot_forecast(result, experiment):
     y_pred = result["y_pred"]
     mae = result["MAE"]
 
-    model = result["Model"]
-    rolling = result["Rolling"]
-    window = result["Window"]
-    unit = result["Unit"]
-    label = result["Unit label"]
+    model = result["model"]
+    rolling = result["rolling"]
+    window = result["window"]
+    unit = result["unit"]
+    label = result["unit_label"]
 
     title = f"Timeseries plot of top performing model ({model}), experiment: {experiment}"
     fig, (ax1, ax2, ax3) = plt.subplots(
@@ -349,22 +349,22 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
 
 
     experiment = {
-        "Model": f"{model.__class__.__name__}",
-        "Train end": train_end,
-        "Lag config": lag_config,
-        "Rolling": rolling,
-        "Window": window if rolling else None,
-        "Horizon": horizon if rolling else None,
-        "Number of features": len(selected_features), 
-        "Unit": info["unit"],
-        "Unit label": info["label"],
+        "model": f"{model.__class__.__name__}",
+        "train_end": train_end,
+        "lag_config": lag_config,
+        "rolling": rolling,
+        "window": window if rolling else None,
+        "horizon": horizon if rolling else None,
+        "num_features": len(selected_features), 
+        "unit": info["unit"],
+        "unit_label": info["label"],
         "RMSE": result["RMSE"],
         "NRMSE": result["NRMSE"],
         "MAE": result["MAE"],
         "NMAE": result["NMAE"],
         "SMAPE": result["SMAPE"],
         "r2": result["r2"],
-        "time": result["time taken"],
+        "time": result["time"],
         "y_pred": result["y_pred"],
         "y_test": result["y_test"]
     }
@@ -380,6 +380,6 @@ def experiment_to_df(experiment):
     return results_df
 
 def highlight_default_params(row):
-    is_default = row["Is default"] == True
+    is_default = row["is_default"] == True
     color = "background-color: #D9F2D9" if is_default else ""
     return [color] * len(row)
