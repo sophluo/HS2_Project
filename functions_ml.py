@@ -37,7 +37,7 @@ unit_map = {
 
 noise_cols = ["noise_leq", "noise_lmax", "noise_l90"]
 
-def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags"):
+def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags", cp=False, cal_end="2026-01-01"):
     df["datetime"] = pd.to_datetime(df["datetime"])
     df = df.set_index("datetime")
     if target_col == None:
@@ -94,14 +94,32 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
     ])
     y = df["target_raw"]
 
-    # Split indices
-    train_idx = df.index < train_end
-    test_idx  = df.index >= train_end
+    if cp == True:
+        # Split indices
+        train_idx = df.index < train_end
+        cal_idx = (df.index >= train_end) & (df.index < cal_end)
+        test_idx = df.index >= cal_end
+        
+        X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
+        X_cal, y_cal = X.iloc[cal_idx], y.iloc[cal_idx]
+        X_test,  y_test  = X.iloc[test_idx],  y.iloc[test_idx]
     
-    X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
-    X_test,  y_test  = X.iloc[test_idx],  y.iloc[test_idx]
+        return df, X_train, X_cal, X_test, y_train, y_cal, y_test, train_idx, cal_idx, test_idx
 
-    return df, X_train, X_test, y_train, y_test, train_idx, test_idx
+    elif cp == False:
+        # Split indices
+        train_idx = df.index < train_end
+        test_idx  = df.index >= train_end
+        
+        X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
+        X_test,  y_test  = X.iloc[test_idx],  y.iloc[test_idx]
+    
+        return df, X_train, X_test, y_train, y_test, train_idx, test_idx
+    
+        
+
+
+
 
 def get_feature_importances(X_train, y_train, monitor=None):
     """
