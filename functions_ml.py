@@ -37,7 +37,7 @@ unit_map = {
 
 noise_cols = ["noise_leq", "noise_lmax", "noise_l90"]
 
-def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags", cp=False, cal_end="2026-01-01"):
+def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags", cp=False, cal_end="2026-01-01", work_hours_only=False, train_work_hours=False):
     df["datetime"] = pd.to_datetime(df["datetime"])
     df = df.set_index("datetime")
     if target_col == None:
@@ -99,6 +99,14 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
         train_idx = df.index < train_end
         cal_idx = (df.index >= train_end) & (df.index < cal_end)
         test_idx = df.index >= cal_end
+
+        wh = df["during_work_hours"].astype(bool).values
+
+        if work_hours_only:          # calibrate + evaluate on work hours only
+            cal_idx  = cal_idx & wh
+            test_idx = test_idx & wh
+        if train_work_hours:         # optional: also train only on work hours
+            train_idx = train_idx & wh
         
         X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
         X_cal, y_cal = X.iloc[cal_idx], y.iloc[cal_idx]
