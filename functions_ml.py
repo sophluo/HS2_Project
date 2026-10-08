@@ -105,7 +105,7 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
         wh = df["during_work_hours"].astype(bool).values
         if use_change_point == True:
             df["detected_work"] = 0
-            df["gradient_5h"] = (
+            df["gradient_6h"] = (
                 df["noise_leq"]
                 .rolling("6h")
                 .apply(rolling_gradient, raw=False)
@@ -113,15 +113,15 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
             # fig, ax = plt.subplots(figsize=(24, 6))
             for date, group in df.groupby(df.index.date):
                 X_temp = group.index
-                y_temp = group["gradient_5h"]
-                y_smooth = y_temp.rolling(window=3, center=True).mean().fillna(y)
+                y_temp = group["gradient_6h"]
+                y_smooth = y_temp.rolling(window=3, center=True).mean().fillna(y_temp)
                 
                 max_idx = y_smooth.idxmax()
                 max_value = y_smooth.max()
                 max_pos = y_smooth.index.get_loc(max_idx) 
             
-                max_time = group["gradient_5h"].idxmax()
-                min_time = group["gradient_5h"].idxmin()
+                max_time = group["gradient_6h"].idxmax()
+                min_time = group["gradient_6h"].idxmin()
                 minima_indices, _ = find_peaks(-y_smooth, prominence=0.1)
                 valid_minima_positions = [pos for pos in minima_indices if pos > max_pos]
                 if valid_minima_positions:
@@ -150,7 +150,7 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
         X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
         X_cal, y_cal = X.iloc[cal_idx], y.iloc[cal_idx]
         X_test,  y_test  = X.iloc[test_idx],  y.iloc[test_idx]
-        display(X_test.index)
+        # display(X_test.index)
     
         return df, X_train, X_cal, X_test, y_train, y_cal, y_test, train_idx, cal_idx, test_idx
 
