@@ -10,6 +10,8 @@ from sklearn.metrics import mean_absolute_error
 import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.base import clone
+from mapie.regression import SplitConformalRegressor
 
 lag_sets = {
     "original_lags": [1, 2, 3, 24],
@@ -137,9 +139,10 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
                 df.loc[max_idx:end_work_idx, "detected_work"] = True
                 
             detected_work = df["detected_work"].astype(bool).values
-            train_idx = train_idx & detected_work
-            cal_idx  = cal_idx & detected_work
-            test_idx = test_idx & detected_work
+            working_day = (df["day_of_week"] != 6).astype(bool).values
+            train_idx = train_idx & detected_work & working_day
+            cal_idx  = cal_idx & detected_work & working_day
+            test_idx = test_idx & detected_work & working_day
                 
         if work_hours_only:          # calibrate + evaluate on work hours only
             cal_idx  = cal_idx & wh
@@ -400,6 +403,40 @@ def plot_forecast(result, experiment):
     ax3.legend()
     
     
+def rolling_conformal(df, model, X_train, y_train, X_test, y_test, confidence_levels, window=720, cal_size=168, horizon=24):
+    # print(f"Evaluating {model} model. Train: {len(X_train)} rows, test: {len(X_test)} rows")
+    # Stitch train + test back into one continuous series so i indexes into something the right length.
+    X_full = pd.concat([X_train, X_test])
+    y_full = pd.concat([y_train, y_test])
+ 
+    train_size = len(X_train)
+
+    predictions, intervals = [], []
+    for i in range(train_size, len(X_full), horizon):
+ 
+        X_window = X_full.iloc[i-window:i]
+        y_window = y_full.iloc[i-window:i]
+        
+        # Oldest part of the window trains, newest part calibrates
+        X_fit, y_fit = X_window.iloc[:-cal_size], y_window.iloc[:-cal_size]
+        X_cal, y_cal = X_window.iloc[-cal_size:], y_window.iloc[-cal_size:]
+        X_next = X_full.iloc[i:i+horizon]
+
+        scr = SplitConformalRegressor(
+            estimator=clone(model),
+            confidence_level=confidence_levels,
+            prefit=False,
+        )
+        scr.fit(X_fit.values, y_fit.values)
+        scr.conformalize(X_cal.values, y_cal.values)
+        pred, interval = scr.predict_interval(X_next.values)   # interval: (n, 2, n_levels)
+
+        upper = y_window.max() * 1.5                       # same clipping as rolling_window
+        predictions.append(np.clip(pred, 0, upper))
+        intervals.append(np.clip(interval, 0, upper))
+
+    return np.concatenate(predictions), np.concatenate(intervals, axis=0)
+
 
 
 def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags", rolling=True, window=720, horizon=24, plot=False, top_k_features=None, features=None, target_col=None):
@@ -445,8 +482,11 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
         "y_pred": result["y_pred"],
         "y_test": result["y_test"]
     }
-    
     return experiment
+
+
+
+
 
 def experiment_to_df(experiment):
     results_df = pd.DataFrame(experiment)
