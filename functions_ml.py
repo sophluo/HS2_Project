@@ -41,7 +41,9 @@ unit_map = {
 
 noise_cols = ["noise_leq", "noise_lmax", "noise_l90"]
 
-def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags", cp=False, cal_end="2026-01-01", work_hours_only=False, train_work_hours=False, use_change_point=False):
+def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags", cp=False, cal_end="2025-12-01", work_hours_only=False, train_work_hours=False, use_change_point=False):
+    if cp == True:
+        train_end = "2025-11-01"
     df["datetime"] = pd.to_datetime(df["datetime"])
     df = df.set_index("datetime")
     if target_col == None:
@@ -361,7 +363,7 @@ def plot_forecast(result, experiment):
     title = f"Timeseries plot of top performing model ({model}), experiment: {experiment}"
     fig, (ax1, ax2, ax3) = plt.subplots(
     3, 1,
-    sharex=True,
+    sharex=False,
     figsize=(24, 18),
     constrained_layout=True
     )
