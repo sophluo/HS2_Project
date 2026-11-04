@@ -405,17 +405,16 @@ def plot_forecast(result, experiment):
     ax3.legend()
     
     
-def rolling_conformal(df, model, X_train, y_train, X_test, y_test, confidence_levels, window=720, cal_size=168, horizon=24):
+def rolling_conformal(df, model, X_train, y_train, X_cal, y_cal, X_test, y_test, confidence_levels, window=720, cal_size=168, horizon=24):
     # print(f"Evaluating {model} model. Train: {len(X_train)} rows, test: {len(X_test)} rows")
     # Stitch train + test back into one continuous series so i indexes into something the right length.
-    X_full = pd.concat([X_train, X_test])
-    y_full = pd.concat([y_train, y_test])
+    X_full = pd.concat([X_train, X_cal, X_test])
+    y_full = pd.concat([y_train, y_cal, y_test])
  
-    train_size = len(X_train)
+    train_size = len(X_train) + len(X_cal)
 
     predictions, intervals = [], []
     for i in range(train_size, len(X_full), horizon):
- 
         X_window = X_full.iloc[i-window:i]
         y_window = y_full.iloc[i-window:i]
         
