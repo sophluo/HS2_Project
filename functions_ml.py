@@ -41,10 +41,25 @@ unit_map = {
 
 noise_cols = ["noise_leq", "noise_lmax", "noise_l90"]
 
-def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minimal_lags", cp=False, cal_end="2025-12-01", work_hours_only=False, train_work_hours=False, use_change_point=False):
+def prepare_data(df, 
+                 target_col=None, 
+                 train_end="2025-12-01", 
+                 lag_config="minimal_lags",
+                 lagging_features_only=False,
+                 cp=False, 
+                 cal_end="2025-12-01", 
+                 work_hours_only=False, 
+                 train_work_hours=False, 
+                 use_change_point=False,
+                 discard_december_january=False,
+                 updated_method=False):
     if cp == True:
         train_end = "2025-11-01"
     df["datetime"] = pd.to_datetime(df["datetime"])
+    if discard_december_january:
+        df = df[df["datetime"] < "2025-12-01"].copy()
+        train_end = "2025-09-01"
+        cal_end = "2025-10-01"
     df = df.set_index("datetime")
     if target_col == None:
         if df["measure_type"].mode().iloc[0] == "air_quality":
@@ -69,16 +84,17 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
     # so a short gap doesn't wipe out every lag feature that touches it
     df["target_imputed"] = df[target_col].ffill(limit=6)
 
-    # Time-based features
-    df["hour"] = df.index.hour
-    df["day_of_week"] = df.index.dayofweek
-    df["month"] = df.index.month
-    df["year"] = df.index.year
-    df["day_of_year"] = df.index.dayofyear
-    df["is_weekend"] = df["day_of_week"].isin([5, 6]).astype(int)
-
-    mask = (((df["day_of_week"] < 5) & (df["hour"] >= 8) & (df["hour"] < 18)) | ((df["day_of_week"] == 5) & (df["hour"] >= 8) & (df["hour"] < 13)))
-    df["during_work_hours"] = mask.astype(int)
+    if lagging_features_only == False:
+        # Time-based features
+        df["hour"] = df.index.hour
+        df["day_of_week"] = df.index.dayofweek
+        df["month"] = df.index.month
+        df["year"] = df.index.year
+        df["day_of_year"] = df.index.dayofyear
+        df["is_weekend"] = df["day_of_week"].isin([5, 6]).astype(int)
+    
+        mask = (((df["day_of_week"] < 5) & (df["hour"] >= 8) & (df["hour"] < 18)) | ((df["day_of_week"] == 5) & (df["hour"] >= 8) & (df["hour"] < 13)))
+        df["during_work_hours"] = mask.astype(int)
 
     # Lags built from the IMPUTED series (continuous)
     # Rolling means and lags built from the IMPUTED series (continuous)
@@ -88,6 +104,12 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
         df["rolling_mean_24h"] = df["target_imputed"].rolling(24, min_periods=1).mean().shift(1)
     for lag in lag_sets[lag_config]:
         df[f"lag_{lag}"] = df["target_imputed"].shift(lag)
+
+    # df["lag_diff_24_48"] = (df["target_imputed"].shift(24) - df["target_imputed"].shift(48))
+    # df["lag_diff_24_168"] = (df["target_imputed"].shift(24) - df["target_imputed"].shift(168))
+    # df["lag_diff_48_336"] = (df["target_imputed"].shift(48) - df["target_imputed"].shift(336))
+    # df["rolling_mean_24h"] = (df["target_imputed"].rolling(24, min_periods=24).mean().shift(24))
+    # df["rolling_mean_48h"] = (df["target_imputed"].rolling(48, min_periods=48).mean().shift(24))
 
     df = df.dropna()
 
@@ -106,42 +128,57 @@ def prepare_data(df, target_col=None, train_end="2025-12-01", lag_config="minima
         cal_idx = (df.index >= train_end) & (df.index < cal_end)
         test_idx = df.index >= cal_end
 
-        wh = df["during_work_hours"].astype(bool).values
+        mask = (((df.index.dayofweek < 5) & (df.index.hour >= 8) & (df.index.hour < 18)) | ((df.index.dayofweek == 5) & (df.index.hour >= 8) & (df.index.hour < 13)))
+        wh = mask.astype(int).astype(bool)
         if use_change_point == True:
-            df["detected_work"] = 0
-            df["gradient_6h"] = (
-                df["noise_leq"]
-                .rolling("6h")
-                .apply(rolling_gradient, raw=False)
-            )
-            # fig, ax = plt.subplots(figsize=(24, 6))
-            for date, group in df.groupby(df.index.date):
-                X_temp = group.index
-                y_temp = group["gradient_6h"]
-                y_smooth = y_temp.rolling(window=3, center=True).mean().fillna(y_temp)
+            if updated_method == True:
+                series = df[target_col].asfreq("h")
+                step = series[::-1].rolling(3).mean()[::-1] - series.rolling(3).mean().shift(1)    # keep gaps as NaN so shifts are real hours
                 
-                max_idx = y_smooth.idxmax()
-                max_value = y_smooth.max()
-                max_pos = y_smooth.index.get_loc(max_idx) 
-            
-                max_time = group["gradient_6h"].idxmax()
-                min_time = group["gradient_6h"].idxmin()
-                minima_indices, _ = find_peaks(-y_smooth, prominence=0.1)
-                valid_minima_positions = [pos for pos in minima_indices if pos > max_pos]
-                if valid_minima_positions:
-                    end_work_pos = valid_minima_positions[0]
-                    end_work_idx = y_temp.index[end_work_pos]
-                    end_work_val = y_temp.iloc[end_work_pos]
-                else:
-                    # Fallback: If no local min is found after max, take the absolute min
-                    # in the remainder of the day.
-                    end_work_idx = y_temp.iloc[max_pos:].idxmin()
-                    end_work_val = y_temp.iloc[max_pos:].min()
+                s = step.dropna().to_frame("step")
+                s["date"], s["hour"] = s.index.date, s.index.hour
                 
-                df.loc[max_idx:end_work_idx, "detected_work"] = True
+                start = s[s.hour.between(4, 11)].groupby("date")["step"].idxmax()       # biggest rise in the morning
+                end   = s[s.hour.between(14, 22)].groupby("date")["step"].idxmin()      # biggest fall in the evening
+                
+                day = pd.Series(df.index.date, index=df.index)
+                t = df.index.to_series()
+                df["detected_work"] = (t >= day.map(start)) & (t < day.map(end))
+            else:
+                df["detected_work"] = 0
+                df["gradient_6h"] = (
+                    df[target_col]
+                    .rolling("6h")
+                    .apply(rolling_gradient, raw=False)
+                )
+                # fig, ax = plt.subplots(figsize=(24, 6))
+                for date, group in df.groupby(df.index.date):
+                    X_temp = group.index
+                    y_temp = group["gradient_6h"]
+                    y_smooth = y_temp.rolling(window=3, center=True).mean().fillna(y_temp)
+                    
+                    max_idx = y_smooth.idxmax()
+                    max_value = y_smooth.max()
+                    max_pos = y_smooth.index.get_loc(max_idx) 
+                
+                    max_time = group["gradient_6h"].idxmax()
+                    min_time = group["gradient_6h"].idxmin()
+                    minima_indices, _ = find_peaks(-y_smooth, prominence=0.1)
+                    valid_minima_positions = [pos for pos in minima_indices if pos > max_pos]
+                    if valid_minima_positions:
+                        end_work_pos = valid_minima_positions[0]
+                        end_work_idx = y_temp.index[end_work_pos]
+                        end_work_val = y_temp.iloc[end_work_pos]
+                    else:
+                        # Fallback: If no local min is found after max, take the absolute min
+                        # in the remainder of the day.
+                        end_work_idx = y_temp.iloc[max_pos:].idxmin()
+                        end_work_val = y_temp.iloc[max_pos:].min()
+                    
+                    df.loc[max_idx:end_work_idx, "detected_work"] = True
                 
             detected_work = df["detected_work"].astype(bool).values
-            working_day = (df["day_of_week"] != 6).astype(bool).values
+            working_day = df.index.dayofweek != 6
             train_idx = train_idx & detected_work & working_day
             cal_idx  = cal_idx & detected_work & working_day
             test_idx = test_idx & detected_work & working_day
@@ -212,10 +249,10 @@ def get_feature_importances(X_train, y_train, monitor=None):
     return pd.Series(importances, index=X_train.columns).sort_values(ascending=False)
 
 
-def run_baseline(df, target_col=None, train_end="2025-12-01"):
+def run_baseline(df, target_col=None, train_end="2025-12-01", window=720, horizon=24, discard_december_january=False):
     info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
     target_col = target_col or info.get("target_col")
-    df_prep, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, target_col=target_col)
+    df_prep, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, discard_december_january=discard_december_january, target_col=target_col)
     
     # Prepare a prediction DataFrame aligned with test index
     test_pred = y_test.copy()  # keep the true values for reference
@@ -229,44 +266,97 @@ def run_baseline(df, target_col=None, train_end="2025-12-01"):
     test_pred["pred_persist_24h"]  = full_series.shift(24).loc[X_test.index]
     test_pred["pred_persist_168h"] = full_series.shift(168).loc[X_test.index]
     
-    # Seasonal daily baseline: average by hour from training data
-    test_pred["seasonal_daily"] = X_test.index.hour.map(y_train.groupby(X_train.index.hour).mean())
+    # # Seasonal daily baseline: average by hour from training data
+    # test_pred["seasonal_daily"] = X_test.index.hour.map(y_train.groupby(X_train.index.hour).mean())
     
-    # Weekly Seasonal Baseline (much better for weekdays vs weekends)
-    # Basically calculates the average target value during training for this same day of the week and same hour
-    test_pred["seasonal_weekly"] = X_test.apply(lambda row: y_train[(X_train.index.dayofweek == row.name.dayofweek) & (X_train.index.hour == row.name.hour)].mean(), axis=1)
+    # # Weekly Seasonal Baseline (much better for weekdays vs weekends)
+    # # Basically calculates the average target value during training for this same day of the week and same hour
+    # test_pred["seasonal_weekly"] = X_test.apply(lambda row: y_train[(X_train.index.dayofweek == row.name.dayofweek) & (X_train.index.hour == row.name.hour)].mean(), axis=1)
+
+
+    X_full = pd.concat([X_train, X_test])
+    y_full = pd.concat([y_train, y_test])
+    n_test = len(y_test)
+    train_size = len(X_train)
+    start = time.time()
+    results = {}
+
+    # for name, lag in [("pred_persist_1h", 1), ("pred_persist_24h", 24), ("pred_persist_168h", 168)]:
+    #     test_pred[name] = full_series.shift(lag).reindex(y_test.index)
+
+    # Rolling seasonal baselines: for each block of `horizon` test rows,
+    # use only the `window` rows of history immediately before it.
+    daily = np.full(n_test, np.nan)
+    weekly = np.full(n_test, np.nan)
     
+    
+    for i in range(train_size, len(X_full), horizon):
+ 
+        # X_window = X_full.iloc[i-window:i]
+        # y_window = y_full.iloc[i-window:i]
+ 
+        # X_test_window = X_full.iloc[i:i+horizon]
+
+                    
+        y_win = y_full.iloc[i - window:i]
+        idx_next = y_full.index[i:i + horizon]
+
+        lo = i - train_size            # position within the test set
+        hi = lo + len(idx_next)        # handles a shorter last block
+
+        # Hour-of-day mean
+        hourly = y_win.groupby(y_win.index.hour).mean()
+        daily[lo:hi] = idx_next.hour.map(hourly).to_numpy(dtype=float)
+
+        # (day-of-week, hour) mean
+        wk = y_win.groupby([y_win.index.dayofweek, y_win.index.hour]).mean()
+        keys = pd.MultiIndex.from_arrays([idx_next.dayofweek, idx_next.hour])
+        weekly[lo:hi] = wk.reindex(keys).to_numpy(dtype=float)
+
+
+    test_pred["seasonal_daily"] = daily
+    test_pred["seasonal_weekly"] = weekly
+    # If a weekday/hour combo was missing from the window, fall back to the daily value
+    # test_pred["seasonal_weekly"] = test_pred["seasonal_weekly"].fillna(test_pred["seasonal_daily"])
+
+
+    y_true_all = y_test.to_numpy(dtype=float)
+
     # Evaluate each baseline
     baseline_results = []
     for col in ["pred_persist_1h", "pred_persist_24h", "pred_persist_168h", "seasonal_daily", "seasonal_weekly"]:
-        rmse = root_mean_squared_error(y_test, test_pred[col])
-        nrmse = rmse / np.std(y_test)
-        mae = mean_absolute_error(y_test, test_pred[col])
-        nmae = mae / np.std(y_test)
-        r2 = r2_score(y_test, test_pred[col])
-        smape = np.mean(2 * np.abs(test_pred[col] - y_test.values) / (np.abs(y_test.values) + np.abs(test_pred[col]))) * 100
+        y_pred_all = test_pred[col]
+
+        mask = ~np.isnan(y_pred_all) & ~np.isnan(y_true_all)
+        y_t, y_p = y_true_all[mask], y_pred_all[mask]
+
+        rmse = root_mean_squared_error(y_t, y_p)
+        mae = mean_absolute_error(y_t, y_p)
+        sd = np.std(y_t)
+        denom = np.abs(y_t) + np.abs(y_p)
+        smape = np.mean(np.where(denom == 0, 0.0, 2 * np.abs(y_p - y_t) / np.where(denom == 0, 1, denom))) * 100
+
             
         baseline_results.append({
             "model": col,
             "train_end": train_end,
             "lag_config": None,
             "rolling": None,
-            "window": None,
-            "horizon": None,
-            "num_features": None, 
+            "window": window if col.startswith("seasonal") else None,
+            "horizon": horizon if col.startswith("seasonal") else None,
+            "num_features": None,
             "unit": info["unit"],
             "unit_label": info["label"],
             "RMSE": rmse,
-            "NRMSE": nrmse,
+            "NRMSE": rmse / sd,
             "MAE": mae,
-            "NMAE": nmae,
+            "NMAE": mae / sd,
             "SMAPE": smape,
-            "r2": r2,
+            "r2": r2_score(y_t, y_p),
             "time": 0.000,
-            "y_pred": test_pred[col].values,
-            "y_test": y_test
+            "y_pred": y_pred_all,
+            "y_test": y_test,
         })
-        
     return baseline_results
 
 def evaluate_model(model, X_train, X_test, y_train, y_test):
@@ -335,7 +425,7 @@ def rolling_window(df, model, X_train, y_train, X_test, y_test, window, horizon)
     smape = np.mean(2 * np.abs(predictions - y_test.values) / (np.abs(y_test.values) + np.abs(predictions))) * 100
     # print(f"r2: {r2:.3f}")
     results = {
-        "model": f"{model.__class__.__name__}",
+        "model": f"{model}",
         "RMSE": rmse,
         "NRMSE": nrmse,
         "MAE": mae,
@@ -405,22 +495,22 @@ def plot_forecast(result, experiment):
     ax3.legend()
     
     
-def rolling_conformal(df, model, X_train, y_train, X_cal, y_cal, X_test, y_test, confidence_levels, window=720, cal_size=168, horizon=24):
+def rolling_conformal(df, model, X_train, y_train, X_cal, y_cal, X_test, y_test, confidence_levels, window=888, cal_size=168, horizon=24):
     # print(f"Evaluating {model} model. Train: {len(X_train)} rows, test: {len(X_test)} rows")
     # Stitch train + test back into one continuous series so i indexes into something the right length.
     X_full = pd.concat([X_train, X_cal, X_test])
     y_full = pd.concat([y_train, y_cal, y_test])
  
-    train_size = len(X_train) + len(X_cal)
+    initial_history_size = len(X_train) + len(X_cal)
 
     predictions, intervals = [], []
-    for i in range(train_size, len(X_full), horizon):
+    for i in range(initial_history_size, len(X_full), horizon):
         X_window = X_full.iloc[i-window:i]
         y_window = y_full.iloc[i-window:i]
         
         # Oldest part of the window trains, newest part calibrates
         X_fit, y_fit = X_window.iloc[:-cal_size], y_window.iloc[:-cal_size]
-        X_cal, y_cal = X_window.iloc[-cal_size:], y_window.iloc[-cal_size:]
+        X_cal_window, y_cal_window = X_window.iloc[-cal_size:], y_window.iloc[-cal_size:]
         X_next = X_full.iloc[i:i+horizon]
 
         scr = SplitConformalRegressor(
@@ -429,9 +519,11 @@ def rolling_conformal(df, model, X_train, y_train, X_cal, y_cal, X_test, y_test,
             prefit=False,
         )
         scr.fit(X_fit.values, y_fit.values)
-        scr.conformalize(X_cal.values, y_cal.values)
-        pred, interval = scr.predict_interval(X_next.values)   # interval: (n, 2, n_levels)
 
+        scr.conformalize(X_cal_window.values, y_cal_window.values)
+        pred, interval = scr.predict_interval(X_next.values)   # interval: (n, 2, n_levels)
+        
+        
         upper = y_window.max() * 1.5                       # same clipping as rolling_window
         predictions.append(np.clip(pred, 0, upper))
         intervals.append(np.clip(interval, 0, upper))
@@ -439,11 +531,149 @@ def rolling_conformal(df, model, X_train, y_train, X_cal, y_cal, X_test, y_test,
     return np.concatenate(predictions), np.concatenate(intervals, axis=0)
 
 
+def rolling_conformal_stored_errors(
+    df,
+    model,
+    X_train, y_train,
+    X_cal, y_cal,
+    X_test, y_test,
+    confidence_levels,
+    window=888,
+    cal_size=168,
+    horizon=24,
+    clip=True,
+):
+    """
+    Rolling split-conformal intervals calibrated from an explicit store of
+    absolute forecast errors.
 
-def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags", rolling=True, window=720, horizon=24, plot=False, top_k_features=None, features=None, target_col=None):
+    Error store
+    -----------
+    Each entry holds: the timestamp the forecast was for, the forecast, the
+    actual, the absolute error, the block it came from (-1 = seed), and
+    `known_at`, the timestamp at which the actual became available.
+
+    Flow for every test block
+    -------------------------
+    1. Fit the model on the most recent `window` rows observed so far.
+    2. Forecast the block, BEFORE any of its actuals are used.
+    3. Calibrate from the most recent `cal_size` stored errors whose
+       `known_at` is earlier than the block's first timestamp.
+    4. Only afterwards append this block's errors to the store (and its
+       actuals to the fit history), so they calibrate LATER blocks only.
+
+    Seeding: a model fitted on X_train forecasts X_cal; those held-out errors
+    are the initial store.
+
+    Returns
+    -------
+    predictions : (n_test,) array
+    intervals   : (n_test, 2, n_levels) array, [:, 0] lower, [:, 1] upper
+    error_store : DataFrame of every stored error (seed + test blocks),
+                  plus the `n_errors_used` / radii in `radii_per_block`
+    radii_per_block : DataFrame, one row per block, one column per level
+    """
+    if horizon < 1 or window < 1 or cal_size < 1:
+        raise ValueError("horizon, window and cal_size must be positive")
+    if len(X_train) != len(y_train) or len(X_cal) != len(y_cal) or len(X_test) != len(y_test):
+        raise ValueError("X and y lengths must match for train, cal and test")
+
+    levels = np.asarray(confidence_levels, dtype=float)
+    if np.any((levels <= 0) | (levels >= 1)):
+        raise ValueError("confidence_levels must be strictly between 0 and 1")
+
+    y_train_arr = np.asarray(y_train, dtype=float).reshape(-1)
+    y_cal_arr = np.asarray(y_cal, dtype=float).reshape(-1)
+    y_test_arr = np.asarray(y_test, dtype=float).reshape(-1)
+
+    # ---- Seed the store with held-out forecasts of the calibration period
+    seed_model = clone(model)
+    seed_model.fit(np.asarray(X_train), y_train_arr)
+    cal_pred = np.asarray(seed_model.predict(np.asarray(X_cal))).reshape(-1)
+
+    store = {
+        "time": list(X_cal.index),
+        "pred": list(cal_pred),
+        "actual": list(y_cal_arr),
+        "abs_error": list(np.abs(y_cal_arr - cal_pred)),
+        "block": [-1] * len(X_cal),
+        "known_at": list(X_cal.index),  # seed actuals are already in the past
+    }
+
+    X_history = pd.concat([X_train, X_cal], axis=0)
+    y_history = np.concatenate([y_train_arr, y_cal_arr])
+
+    all_pred, all_int, radii_rows = [], [], []
+
+    for block_id, start in enumerate(range(0, len(X_test), horizon)):
+        stop = min(start + horizon, len(X_test))
+        X_next = X_test.iloc[start:stop]
+        block_start_ts = X_next.index[0]
+
+        # 1-2. Fit on past data only, then forecast the block
+        X_fit = X_history.iloc[-window:]
+        y_fit = y_history[-window:]
+        block_model = clone(model)
+        block_model.fit(np.asarray(X_fit), y_fit)
+        pred = np.asarray(block_model.predict(np.asarray(X_next))).reshape(-1)
+
+        # 3. Calibrate from the most recent errors already known
+        known_at = np.asarray(store["known_at"], dtype="datetime64[ns]")
+        available = np.flatnonzero(known_at < np.datetime64(block_start_ts))
+        use = available[-cal_size:]
+        errors = np.sort(np.asarray(store["abs_error"])[use])
+        n = len(errors)
+        if n == 0:
+            raise ValueError("No calibration errors are available")
+
+        radii = np.empty(len(levels))
+        for j, level in enumerate(levels):
+            rank = int(np.ceil((n + 1) * level))
+            radii[j] = np.inf if rank > n else errors[rank - 1]
+
+        block_int = np.stack(
+            [pred[:, None] - radii[None, :], pred[:, None] + radii[None, :]],
+            axis=1,
+        )
+
+        if clip:
+            upper = y_fit.max() * 1.5
+            pred_out = np.clip(pred, 0, upper)
+            block_int = np.clip(block_int, 0, upper)
+        else:
+            pred_out = pred
+
+        all_pred.append(pred_out)
+        all_int.append(block_int)
+        radii_rows.append({"block": block_id, "start": block_start_ts, "n_errors_used": n,
+                           **{f"radius_{lv}": r for lv, r in zip(levels, radii)}})
+
+        # 4. Actuals arrive: store this block's errors, extend the history
+        actual = y_test_arr[start:stop]
+        store["time"].extend(X_next.index)
+        store["pred"].extend(pred_out)
+        store["actual"].extend(actual)
+        store["abs_error"].extend(np.abs(actual - pred_out))
+        store["block"].extend([block_id] * len(actual))
+        store["known_at"].extend([X_next.index[-1]] * len(actual))
+
+        X_history = pd.concat([X_history, X_next], axis=0)
+        y_history = np.concatenate([y_history, actual])
+
+    error_store = pd.DataFrame(store).set_index("time")
+    return (
+        np.concatenate(all_pred),
+        np.concatenate(all_int, axis=0),
+        error_store,
+        pd.DataFrame(radii_rows),
+    )
+
+
+
+def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags", lagging_features_only=False, discard_december_january=False, rolling=True, window=720, horizon=24, plot=False, top_k_features=None, features=None, target_col=None):
     info = unit_map.get(df["measure_type"].mode().iloc[0], {"label": "value", "unit": ""})
     
-    df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config, target_col=target_col)
+    df, X_train, X_test, y_train, y_test, train_idx, test_idx = prepare_data(df, train_end=train_end, lag_config=lag_config, lagging_features_only=lagging_features_only, discard_december_january=discard_december_january, target_col=target_col)
     
     selected_features = list(X_train.columns)
     if features is not None:
@@ -464,7 +694,7 @@ def run_experiment(df, model, train_end="2025-12-01", lag_config="minimal_lags",
 
 
     experiment = {
-        "model": f"{model.__class__.__name__}",
+        "model": f"{model}",
         "train_end": train_end,
         "lag_config": lag_config,
         "rolling": rolling,
