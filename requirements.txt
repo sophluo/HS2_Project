@@ -1,0 +1,33 @@
+# Data manipulation and numerical computing
+numpy
+pandas
+scipy
+
+# Visualisation
+matplotlib
+seaborn
+
+# Machine learning
+scikit-learn>=1.4
+catboost
+
+# Conformal prediction
+mapie>=1.0,<2.0
+
+# Excel data extraction
+openpyxl
+xlrd
+
+# Geospatial analysis and mapping
+pyproj
+folium
+
+# Change-point detection
+ruptures
+
+# HTTP requests
+requests
+
+# Jupyter environment
+jupyter
+ipykernel
